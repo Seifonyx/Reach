@@ -19,11 +19,12 @@ using Forms = System.Windows.Forms;
 
 namespace Reach {
   static class Program {
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
     [STAThread] static int Main(string[] args) {
       bool first;
       using (var one = new Mutex(true, "Local\\Reach.PC", out first))
       using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\Reach.PC.Show")) {
-        if (!first) { show.Set(); return 0; }
+        if (!first) { AllowSetForegroundWindow(-1); show.Set(); return 0; }   // the running one may come to the front
         Directory.CreateDirectory(Store.Folder);
         Log.File = System.IO.Path.Combine(Store.Folder, "reach.log");
         AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.Write("stopped: " + e.ExceptionObject);
@@ -60,6 +61,7 @@ namespace Reach {
       using (var s = res.GetManifestResourceStream("Window.xaml")) win = (Window)XamlReader.Load(s);
       using (var s = res.GetManifestResourceStream("Reach.ico")) win.Icon = System.Windows.Media.Imaging.BitmapFrame.Create(s, System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
       win.Closing += (s, e) => { if (!leaving) { e.Cancel = true; host.StopPairing(); win.Hide(); } };
+      win.StateChanged += (s, e) => app.Dispatcher.BeginInvoke(new Action(BringBack), DispatcherPriority.ApplicationIdle);
       win.SourceInitialized += (s, e) => { int on = 1; DwmSetWindowAttribute(new WindowInteropHelper(win).Handle, 20, ref on, 4); };
       Get<Button>("Pair").Click += (s, e) => host.StartPairing();
       Get<Button>("PairStop").Click += (s, e) => host.StopPairing();
@@ -83,7 +85,29 @@ namespace Reach {
     }
     bool shownCode;
 
-    public void Show() { win.Show(); if (win.WindowState == WindowState.Minimized) win.WindowState = WindowState.Normal; win.Activate(); }
+    public void Show() {
+      win.Show();
+      if (win.WindowState == WindowState.Minimized) win.WindowState = WindowState.Normal;
+      BringBack();
+      win.Activate();
+      SetForegroundWindow(new WindowInteropHelper(win).Handle);
+    }
+    // On 1 January 2027 the window was found at -32000,-32000, shown and not minimized, so nobody could see it. What put it
+    // there isn't known: the log says so if it happens again.
+    void BringBack() {
+      var h = new WindowInteropHelper(win).Handle;
+      Rect4 r;
+      if (h == IntPtr.Zero || !win.IsVisible || win.WindowState == WindowState.Minimized || !GetWindowRect(h, out r)) return;
+      var box = System.Drawing.Rectangle.FromLTRB(r.L, r.T, r.R, r.B);
+      foreach (var s in Forms.Screen.AllScreens) { var x = System.Drawing.Rectangle.Intersect(s.WorkingArea, box); if (x.Width >= 120 && x.Height >= 60) return; }
+      var a = Forms.Screen.PrimaryScreen.WorkingArea;
+      SetWindowPos(h, IntPtr.Zero, a.Left + (a.Width - box.Width) / 2, a.Top + (a.Height - box.Height) / 2, 0, 0, 1 | 4);
+      Log.Write("the window was off the screen at " + r.L + "," + r.T + " and was brought back");
+    }
+    struct Rect4 { public int L, T, R, B; }
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect4 r);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, int f);
     public void Close() { tray.Visible = false; tray.Dispose(); }
 
     void Refresh() {
