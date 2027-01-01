@@ -203,7 +203,7 @@ namespace Reach {
       s.Sure = new Reliable(m => Send(s, m), m => Message(s, m));
       Log.Write("connected: " + Kind4(s.Where));
       s.Far = Kind4(s.Where) != "over the home network";
-      if (s.Far) s.Pace.Bits = 2500000;       // a home line sends slowly: begin low, go up as it takes more
+      if (s.Far) { s.Pace.Bits = 2500000; s.Pace.Top = 8000000; }     // nobody knows the line yet, and mobile data costs
       Api.timeBeginPeriod(1);
       if (!Synthetic) Input.WakeScreen();
       video = new Video(this, s, Synthetic);

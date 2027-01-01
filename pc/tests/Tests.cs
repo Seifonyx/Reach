@@ -155,6 +155,7 @@ namespace Reach {
       // The phone's test has the same line: both must land at the same place and read the same seal.
       Check("the phone's place", new Place(new byte[32]).Call == "reacha739bfe2673d571bc1e73ea850717131");
       var p = new Pace(); int top = p.Bits; p.Report(0, 0, 61000, 1000); Check("a still screen proves nothing", p.Bits == top);
+      p = new Pace(); p.Bits = 2500000; p.Top = 8000000; for (long t = 2000; t < 60000; t += 250) p.Report(0, 0, t, 99000000); Check("away from home it stops at 8 Mbit/s", p.Bits == 8000000);
     }
 
     static void Cursors() {

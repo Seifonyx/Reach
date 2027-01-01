@@ -35,10 +35,10 @@ namespace Reach {
       playing = on;
     }
 
-    int toldState = -1, toldW, toldH;
+    int toldState = -1, toldW, toldH, toldVideo;
     void Say_(int w, int h, int vw, int vh, int state) {
-      if (host == null || toldState == state && toldW == w && toldH == h) return;
-      toldState = state; toldW = w; toldH = h;
+      if (host == null || toldState == state && toldW == w && toldH == h && toldVideo == vw) return;
+      toldState = state; toldVideo = vw; toldW = w; toldH = h;
       host.Tell(Session, new Writer(Say.Screen).U16(w).U16(h).U16(vw).U16(vh).U8(state).Done());
     }
 
@@ -103,7 +103,7 @@ namespace Reach {
           dirty = false; last = now;
           next = Math.Max(next + 1000 / fps, now - 4);
         } else if (waiting && !p.Waits) Thread.Sleep(1);
-        if (now - second > 30000 && Frames > 0) {
+        if (now - second > (Pipe.Busy ? 5000 : 30000) && Frames > 0) {
           Log.Write("sent: " + Frames * 1000L / (now - second) + " pictures a second, encoded in " + EncodeMs / Frames + " ms, " + Bytes_ * 8 / (now - second) + " kbit/s, allowed " + nowBits / 1000 + ", there and back " + Session.Rtt + " ms");
           second = now; Frames = 0; EncodeMs = 0; Bytes_ = 0;
         }
@@ -311,12 +311,32 @@ namespace Reach {
         int p = (y * W + x) * 4; byte v = x / 19 == step ? (byte)255 : (byte)0;
         canvas[p] = canvas[p + 1] = canvas[p + 2] = v;
       }
+      if (Busy) Scroll((int)((now - started) / 16));
       var g = GCHandle.Alloc(canvas, GCHandleType.Pinned);
       Com.Fn<Update>(ctx, 48)(ctx, copy, 0, IntPtr.Zero, g.AddrOfPinnedObject(), W * 4, 0);
       g.Free();
       CursorX = W / 2; CursorY = H / 2; CursorOn = true;
       if (first) { ShapeId = 1; NewShape = new Writer(Say.Shape).U16(1).U16(2).U16(2).U16(0).U16(0).Raw(new byte[16]).Done(); }
       return true;
+    }
+    // Trials: a page of something like text that scrolls for 3 s and stands still for 2, which is what fills a line.
+    public static bool Busy = false;
+    byte[] page;
+    void Scroll(int step) {
+      const int tall = 2400; int row = W * 4;
+      if (page == null) {
+        page = new byte[tall * row]; var rnd = new Random(5);
+        for (int i = 0; i < page.Length; i++) page[i] = 250;
+        for (int line = 0; line + 20 < tall; line += 22) for (int x = 40; x < W - 60; x += 11) {
+          if (rnd.Next(6) == 0) continue;
+          for (int k = 0; k < 3; k++) {
+            int ax = x + rnd.Next(8), ay = line + rnd.Next(5), w = rnd.Next(2) == 0 ? 2 : 7, h = w == 2 ? 12 : 2;
+            for (int y = ay; y < ay + h; y++) for (int q = ax; q < ax + w; q++) { int p = y * row + q * 4; page[p] = page[p + 1] = page[p + 2] = 30; }
+          }
+        }
+      }
+      int cycle = step % 312, at = (step / 312 * 188 + Math.Min(cycle, 188)) * 6;
+      for (int y = 0; y < H - 220; y++) Buffer.BlockCopy(page, (y + at) % tall * row, canvas, y * row, row);
     }
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void Update(IntPtr self, IntPtr res, int sub, IntPtr box, IntPtr data, int row, int depth);
 

@@ -164,7 +164,7 @@ namespace Reach {
   // How many bits a second the picture may have: down fast when packets get lost or queue up, up slowly.
   sealed class Pace {
     public const int Min = 500000, Max = 25000000;
-    public int Bits = 10000000;
+    public int Bits = 10000000, Top = Max;
     long lastDown = -10000;
     // lost: percent of packets, queue: milliseconds they waited on the way more than the quickest ones.
     // used: bits a second that really went out. A still screen says nothing about what the line can take.
@@ -175,7 +175,7 @@ namespace Reach {
         lastDown = now;
         b = (int)(Bits * (lost >= 20 || queue >= 200 ? 0.6 : 0.8));
       } else if (lost <= 1 && queue < 25 && now - lastDown > 1500 && used * 10 > (long)Bits * 4) b = (int)(Bits * 1.04);
-      b = Math.Max(Min, Math.Min(Max, b));
+      b = Math.Max(Min, Math.Min(Top, b));
       if (b == Bits) return false;
       Bits = b;
       return true;

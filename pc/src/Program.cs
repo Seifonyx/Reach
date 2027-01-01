@@ -32,7 +32,7 @@ namespace Reach {
       }
       Host host; try { host = new Host(store, Host.Port); } catch (System.Net.Sockets.SocketException) { return 2; }     // Reach itself is running: only the key was made
       using (host) {
-        host.Synthetic = true;
+        host.Synthetic = true; Pipe.Busy = true;
         using (var meet = new Meet(host, store)) {
           for (int i = 0; i < 300 && !File.Exists(System.IO.Path.Combine(folder, "stop")); i++) Thread.Sleep(1000);
         }

@@ -181,7 +181,7 @@ func away(_ key: String, _ seconds: Int) {
     link.onPicture = { p in let a = link.age(p.at); lock.lock(); got += 1; if let a { ages.append(a) }; lock.unlock() }
     link.start()
     var last = 0
-    while Now.ms - began < 45_000, at == 0 || Now.ms - at < Int64(seconds) * 1000 {
+    while at > 0 || Now.ms - began < 45_000, at == 0 || Now.ms - at < Int64(seconds) * 1000 {
         usleep(1_000_000); lock.lock(); let n = got; lock.unlock()
         if at > 0 { link.button(0, down: true, at: (1, 1)); link.button(0, down: false, at: (1, 1)); print("\(n - last) pictures, lost \(link.counters.lostPercent)%, waiting \(link.counters.queue) ms, there and back \(link.rtt) ms") }
         last = n
