@@ -14,12 +14,12 @@ known about the owner's PC and line, and the plan for away from home) are only o
 - `pc/src/Wire.cs` and `ios/Core/Wire.swift` are the same format: change both, then run the live test.
 
 ## How it works
+- Reach runs inside Tandem. What that means for an app is in `docs/apps-inside.md` of Tandem's repository (on the owner's PC: `D:/Development/Projects/Tandem/docs/apps-inside.md`). Go by it.
 - One UDP socket at the PC, port 47800. Packets: pairing (NNpsk0), opening (IK), then AES-256-GCM with a counter. The
   handshakes are Noise's, with SHA-256 of the shared X as DH because Windows hands out nothing else. Both sides' own code
   checks the other's in `pc/live.cmd`.
 - Who isn't paired gets no answer at all. A recorded greeting can't end a running connection: the first sealed packet decides.
-- Pairing is a typed code (80 random bits, 5 minutes, once). No QR code: apps inside Tandem run in a process whose Info.plist has no
-  camera text, and iOS ends an app that asks anyway.
+- Pairing is a typed code (80 random bits, 5 minutes, once). No QR code yet: Tandem has the camera's permission text, but the camera hasn't been tried in Reach.
 - The phone finds the PC by greeting its last address, then every address of the Wi-Fi. No Bonjour: Tandem's process lists only a few service names.
 - Video: Desktop Duplication, the chip's converter to NV12, the AMD H.264 encoder through Media Foundation, pieces of 1150 bytes. The phone asks
   again for missing ones and for a whole picture after 400 ms. `Pace` sets the bit rate from loss and waiting time. The AMD encoder ignores a new
@@ -34,7 +34,9 @@ known about the owner's PC and line, and the plan for away from home) are only o
 - Pairing works from outside too: while a code is shown the PC also listens at a place made from the code.
 - A network that gives a new door to everybody: the phone opens 220 sockets and the PC guesses 2000 doors.
 - From outside the bit rate starts at 2.5 Mbit/s and ends at 8 (mobile data); below 1.8 the picture becomes 1280x720 at 30, above 4.5 full size again. The rate goes up only when it is used.
-- Tandem doesn't tell an app that it was left. So the PC ends a silent connection after 8 s, and the phone opens a new one after 3 s of silence.
+- iOS doesn't tell Reach that it was left, Tandem does (`ios/App/Rest.swift`): two Darwin notifications, and `hidden` in `.tandem-state` behind another app.
+  Then no pictures are sent. A paused app may hear it late or never, so the PC ends a silent connection after 8 s, and the phone opens a new one after
+  3 s of silence (5 s from outside).
 
 ## Limits known so far
 - Sign-in screen and lock screen: Windows gives them only to a service. The phone says so instead of showing black.
@@ -66,5 +68,5 @@ phone's code in WSL: 12 ms. On the real iPhone: not measured yet.
 ## Letting the phone in, and releases
 - `pc\allow.ps1` (administrator) adds the one firewall rule and marks the Wi-Fi as Private; `-Undo` takes both back. The rule goes by the path
   of `pc\Reach.exe`. Starting Reach.exe from another place makes Windows ask.
-- A release: the version in `ios/project.yml`, a push, and after a run that passed `gh release create v<version> Reach.ipa`. Tandem installs
-  it from `livecontainer://install?url=<the .ipa's address>` and from then on updates it from this project's releases by itself.
+- A release: the version in `ios/project.yml`, a push, and after a run that passed `gh release create v<version> Reach.ipa`. The first time it is
+  installed from the .ipa's address. From then on tell the owner: close Reach, then tap Update in Tandem, or wait.
