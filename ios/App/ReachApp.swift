@@ -67,7 +67,7 @@ struct HomeView: View {
 struct PairView: View {
     @ObservedObject var model: Model
     @State private var code = ""
-    @FocusState private var typing: Bool
+    @State private var typing = false
     private var whole: Bool { Code.clean(code).count == 16 }
     var body: some View {
         ScrollView {
@@ -77,15 +77,10 @@ struct PairView: View {
                     Text("Open Reach on the PC, choose Pair an iPhone, and type the code it shows. You do this once, at home or away.")
                         .font(.body).foregroundStyle(Look.quiet).fixedSize(horizontal: false, vertical: true)
                 }
-                TextField("", text: $code, prompt: Text("XXXX-XXXX-XXXX-XXXX").foregroundStyle(Color.white.opacity(0.22)))
-                    .font(.system(size: 24, weight: .medium, design: .monospaced)).minimumScaleFactor(0.6)
-                    .textInputAutocapitalization(.characters).autocorrectionDisabled().keyboardType(.asciiCapable)
-                    .focused($typing).accessibilityIdentifier("code")
+                CodeField(code: $code, typing: $typing) { if whole { typing = false; model.pair(code) } }
                     .padding(.horizontal, 16).frame(height: 62)
                     .background(Look.raised, in: RoundedRectangle(cornerRadius: 16))
                     .overlay(RoundedRectangle(cornerRadius: 16).stroke(typing ? Look.accent.opacity(0.7) : Look.line))
-                    .onChange(of: code) { _, c in let p = Code.pretty(c); if p != c { code = p } }
-                    .onSubmit { if whole { model.pair(code) } }
                 if let p = model.pairProblem { Text(p).font(.subheadline).foregroundStyle(Look.bad).fixedSize(horizontal: false, vertical: true) }
                 Button { typing = false; model.pair(code) } label: {
                     HStack(spacing: 10) {

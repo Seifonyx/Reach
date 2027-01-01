@@ -21,6 +21,10 @@ final class ReachTests: XCTestCase {
         code.tap(); code.typeText("abcdefgh")
         XCTAssertEqual(code.value as? String, "ABCD-EFGH")
         code.typeText("jkmn2345")
+        for _ in 0..<2 {        // in one rush, and nothing may get lost
+            code.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 16))
+            code.typeText("abcdefghjkmn2345"); XCTAssertEqual(code.value as? String, "ABCD-EFGH-JKMN-2345")
+        }
         XCTAssert(a.buttons["pair"].isEnabled); shot("1 pairing")
     }
 

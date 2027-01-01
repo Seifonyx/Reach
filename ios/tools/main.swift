@@ -150,6 +150,17 @@ func ended(_ code: String, _ ip: String) {
     check("the phone hears that the PC ended it", told); check("and stays out for a while", !back); lock.unlock(); b.stop()
 }
 
+func fields() {
+    var t = "", c = 0
+    for x in "abcdefghjkmn2345" { (t, c) = Code.edit(t, from: c, count: 0, to: String(x)) }
+    check("typed letter by letter", t == "ABCD-EFGH-JKMN-2345" && c == 19)
+    check("no more than 16", Code.edit(t, from: 19, count: 0, to: "9") == (t, 19))
+    for _ in 0..<16 { (t, c) = Code.edit(t, from: c - 1, count: 1, to: "") }; check("and taken back one by one (\(t), \(c))", t == "" && c == 0)
+    check("pasted", Code.edit("", from: 0, count: 0, to: " abcd-efgh-jkmn-2345 ") == ("ABCD-EFGH-JKMN-2345", 19))
+    check("put in between", Code.edit("ABCD-E", from: 1, count: 0, to: "x") == ("AXBC-DE", 2))
+    check("a dash taken away takes its letter", Code.edit("ABCD-EF", from: 4, count: 1, to: "") == ("ABCE-F", 3))
+    check("nothing else gets in", Code.edit("AB", from: 2, count: 0, to: "!") == ("AB", 2))
+}
 func meets() {
     func state(_ magic: [UInt8], _ hidden: UInt8) -> [UInt8] { magic + [UInt8](repeating: 9, count: 36) + [hidden, 0, 0, 0] }
     let t: [UInt8] = [0x31, 0x41, 0x44, 0x54]
@@ -208,6 +219,6 @@ func away(_ key: String, _ seconds: Int) {
 }
 
 let args = CommandLine.arguments
-if args.count > 1, args[1] == "ears" { ears() } else if args.count > 3, args[1] == "away" { away(args[2], Int(args[3])!) } else if args.count > 3, args[1] == "ended" { ended(args[2], args[3]) } else if args.count > 4, args[1] == "live" { live(args[2], args[3], Int(args[4])!) } else { crypto(); wires(); reliable(); pictures(); hands(); viewports(); meets() }
+if args.count > 1, args[1] == "ears" { ears() } else if args.count > 3, args[1] == "away" { away(args[2], Int(args[3])!) } else if args.count > 3, args[1] == "ended" { ended(args[2], args[3]) } else if args.count > 4, args[1] == "live" { live(args[2], args[3], Int(args[4])!) } else { crypto(); wires(); reliable(); pictures(); hands(); viewports(); fields(); meets() }
 print("Phone core checks: \(right) of \(all) right -- \(right == all ? "PASS" : "FAIL")")
 exit(right == all ? 0 : 1)

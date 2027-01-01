@@ -122,5 +122,12 @@ enum Code {
         let c = Array(clean(s).prefix(16))
         return stride(from: 0, to: c.count, by: 4).map { String(c[$0..<min($0 + 4, c.count)]) }.joined(separator: "-")
     }
+    /// One change in the field: the text with its dashes, and where the caret is then.
+    static func edit(_ old: String, from: Int, count: Int, to new: String) -> (text: String, caret: Int) {
+        let o = Array(old); var a = min(max(0, from), o.count); let b = min(o.count, a + max(0, count))
+        if new.isEmpty, b - a == 1, a > 0, o[a] == "-" { a -= 1 }       // a dash goes together with the letter before it
+        let before = clean(String(o[..<a]) + new), text = pretty(before + String(o[b...])), n = min(16, before.count)
+        return (text, min(text.count, n + (n > 0 ? (n - (new.isEmpty ? 1 : 0)) / 4 : 0)))
+    }
     static func secret(_ s: String) -> [UInt8] { Crypt.sha(Array("Reach pairing \(clean(s))".utf8)) }
 }
