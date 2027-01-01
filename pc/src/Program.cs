@@ -15,14 +15,14 @@ using Forms = System.Windows.Forms;
 
 [assembly: AssemblyTitle("Reach")]
 [assembly: AssemblyProduct("Reach")]
-[assembly: AssemblyVersion("0.2.0")]
+[assembly: AssemblyVersion("0.3.0")]
 
 namespace Reach {
   static class Program {
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
     // Tries the way from outside without this PC's screen or input: a made picture, a store of its own, 5 minutes at most.
     // Reach.exe -trial <folder>: writes a made-up phone's key and this trial's own into <folder>\key.txt
-    static int Trial(string folder) {
+    static int Trial(string folder) {          // and a code for pairing in code.txt
       Directory.CreateDirectory(folder);
       Log.File = System.IO.Path.Combine(folder, "trial.log");
       var store = new Store(folder); var file = System.IO.Path.Combine(folder, "key.txt");
@@ -34,6 +34,8 @@ namespace Reach {
       using (host) {
         host.Synthetic = true; Pipe.Busy = true;
         using (var meet = new Meet(host, store)) {
+          host.Changed += meet.Look;
+          File.WriteAllText(System.IO.Path.Combine(folder, "code.txt"), host.StartPairing());
           for (int i = 0; i < 300 && !File.Exists(System.IO.Path.Combine(folder, "stop")); i++) Thread.Sleep(1000);
         }
       }
@@ -57,7 +59,7 @@ namespace Reach {
           return 1;
         }
         var meet = new Meet(host, store);
-        int known = store.Devices.Count; host.Changed += () => { int n = store.Devices.Count; if (n != known) { known = n; meet.Renew(); } };
+        host.Changed += meet.Look;
         var app = new Application(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         var ui = new Ui(app, store, host); ui.Meet = meet; meet.Changed = ui.Later; ui.Refresh();
         ThreadPool.RegisterWaitForSingleObject(show, (o, t) => app.Dispatcher.BeginInvoke(new Action(ui.Show)), null, -1, false);

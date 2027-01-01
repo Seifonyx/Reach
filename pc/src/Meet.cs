@@ -91,11 +91,20 @@ namespace Reach {
 
     void Moved(object o, EventArgs e) { if (running) moved.Change(2000, -1); }
 
-    // Phones were added or removed.
+    // Phones were added or removed, or a code is shown or gone.
+    int phones; string code;
+    public void Look() {
+      int n = store.Devices.Count; var c = host.PairingCode;
+      lock (places) { if (n == phones && c == code) return; }
+      Renew();
+    }
     public void Renew() {
       lock (places) {
         places.Clear();
         foreach (var d in store.Devices) { var p = new Place(store.Me.Agree(d.Public)); places[p.Call] = new KeyValuePair<Device, Place>(d, p); }
+        // While a code is shown, whoever knows it can also come from outside. It is 80 random bits, for 5 minutes, once.
+        phones = store.Devices.Count; code = host.PairingCode;
+        if (code != null) { var p = new Place(Code.Secret(code)); places[p.Call] = new KeyValuePair<Device, Place>(null, p); }
         version++;
         foreach (var r in open) if (r != null) try { r.Abort(); } catch (WebException) { }
       }
@@ -133,6 +142,7 @@ namespace Reach {
       KeyValuePair<Device, Place> p; string topic = Field(line, "topic"), text = Field(line, "message");
       if (topic == null || text == null) return;
       lock (places) if (!places.TryGetValue(topic, out p)) return;
+      if (p.Key == null && host.PairingCode == null) return;       // that code is over
       var c = Card.Read(p.Value.Open(text));
       if (c == null || c.Type != 1 || Math.Abs((long)c.Time - Card.Seconds) > 900) return;
       long now = Clock.Ms;
@@ -141,13 +151,13 @@ namespace Reach {
         if (calls.ContainsKey(c.Call)) return;
         calls[c.Call] = now;
       }
-      ThreadPool.QueueUserWorkItem(_ => { try { Meet_(p.Value, c); } catch (Exception e) { Log.Write("meeting: " + e.GetType().Name); } });
+      ThreadPool.QueueUserWorkItem(_ => { try { Meet_(p.Value, c, p.Key == null); } catch (Exception e) { Log.Write("meeting: " + e.GetType().Name); } });
     }
 
-    void Meet_(Place p, Card c) {
+    void Meet_(Place p, Card c, bool pairing) {
       var me = host.Outside();
       var a = new Card(); a.Type = 2; a.Time = Card.Seconds; a.Call = c.Call; a.Hard = me.Key; a.At.AddRange(me.Value); a.At.AddRange(Home());
-      Log.Write("a paired phone calls from outside" + (c.Hard ? " (its network gives it a new door each time)" : "") + (me.Value.Count == 0 ? ", but this PC can't see its own address" : ""));
+      Log.Write((pairing ? "a phone with the code calls from outside" : "a paired phone calls from outside") + (c.Hard ? " (its network gives it a new door each time)" : "") + (me.Value.Count == 0 ? ", but this PC can't see its own address" : ""));
       var text = p.Seal(a.Write());
       foreach (var s in Services) { var url = s + p.Reply; ThreadPool.QueueUserWorkItem(_ => Post(url, text)); }
       // Both routers open when their own side sent first. 14 s, until the phone is in.

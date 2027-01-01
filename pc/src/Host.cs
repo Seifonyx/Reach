@@ -145,7 +145,7 @@ namespace Reach {
           if (answer != null) { code = null; lastPair = p; lastPairAnswer = answer; lastPairAt = now; }
         }
       }
-      if (answer != null) Raw(answer, from);
+      if (answer != null) { Raw(answer, from); Interlocked.Increment(ref greeted); }
       if (paired != null) { Log.Write("paired with a phone"); Raise(); }
     }
 

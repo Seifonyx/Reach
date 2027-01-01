@@ -36,6 +36,8 @@ final class Link {
     private var fd: Int32 = -1
     private var running = false
     private var tx: Gcm?, rx: Gcm?, peerId: UInt32 = 0, myId: UInt32 = 0, number_: UInt64 = 0, peer = Door(ip: 0, port: 0)
+    /// Tests at home don't need the internet.
+    var outside = true
     private var awayTries = 0, awayNext: Int64 = 0
     /// How the PC was reached, for its log.
     private(set) var way = ""
@@ -128,7 +130,7 @@ final class Link {
         // Away from home: now and then only, the message services are free and not ours alone.
         let began = Now.ms
         var away: Away?
-        let place = began >= awayNext ? me.agree(pc.key).map { Place($0) } : nil
+        let place = outside && began >= awayNext ? me.agree(pc.key).map { Place($0) } : nil
         let found = UDP.ask(fd, hello.packet, last: pc.address, port: port, for: 9000, away: { [fd] in
             guard let place else { return nil }
             if away == nil { away = Away(fd, place, hello.packet) }
@@ -256,14 +258,19 @@ final class Link {
     }
 }
 
-/// Pairing, once: sends the greeting around the Wi-Fi until the PC showing this code answers.
+/// Pairing, once: sends the greeting around the Wi-Fi, and then the way from outside, until the PC showing this code answers.
 enum Pairing {
-    static func run(code: String, me: KeyPair, name: String, port: UInt16 = Link.port, seconds: Int = 20, while go: @escaping () -> Bool) -> PC? {
+    static func run(code: String, me: KeyPair, name: String, port: UInt16 = Link.port, seconds: Int = 20, outside: Bool = true, trouble: (Away.End) -> Void = { _ in }, while go: @escaping () -> Bool) -> PC? {
         guard let fd = UDP.open() else { return nil }
-        defer { close(fd) }
         let g = Greeting.pair(code: code, me: me, name: name)
-        guard let r = UDP.ask(fd, g.packet, last: 0, port: port, for: Int64(seconds) * 1000, while: go, read: { g.readPair($0) }) else { return nil }
-        return PC(key: r.answer.key, name: r.answer.name, address: r.from.ip)
+        var away: Away?
+        let r = UDP.ask(fd, g.packet, last: 0, port: port, for: Int64(seconds) * 1000, away: {
+            if outside, away == nil { away = Away(fd, Place(Code.secret(code)), g.packet) }
+            return away
+        }, while: go, read: { g.readPair($0) })
+        away?.close(keeping: -1); close(fd)
+        guard let r else { if let e = away?.end { trouble(e) }; return nil }
+        return PC(key: r.answer.key, name: r.answer.name, address: UDP.home(r.from.ip) ? r.from.ip : 0)
     }
 }
 

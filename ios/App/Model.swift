@@ -83,12 +83,17 @@ final class Model: ObservableObject {
         pairing = true; pairProblem = nil
         let name = UIDevice.current.name
         Thread.detachNewThread { [weak self] in
-            let pc = Pairing.run(code: code, me: me, name: name) { true }
+            var end: Away.End?
+            let pc = Pairing.run(code: code, me: me, name: name, trouble: { end = $0 }) { true }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.pairing = false
                 if let pc { Kept.pc = pc; self.pc = pc; self.connect() } else {
-                    self.pairProblem = "No PC answered to this code. Check the code, that both are on the same Wi-Fi, and that Reach may use the local network (Settings, Privacy & Security, Local Network)."
+                    switch end {
+                    case .noInternet: self.pairProblem = "This iPhone has no internet connection right now."
+                    case .noWay: self.pairProblem = "The PC answers, but this network lets no direct connection through. Try another Wi-Fi or mobile data."
+                    default: self.pairProblem = "No PC answered to this code. It works for 5 minutes and only once: check it, or have the PC show a new one."
+                    }
                 }
             }
         }

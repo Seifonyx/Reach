@@ -109,11 +109,11 @@ func live(_ code: String, _ ip: String, _ seconds: Int) {
     let parts = ip.split(separator: ".").compactMap { UInt32($0) }, address = parts.reduce(0) { $0 << 8 | $1 }
     UDP.extra = [address]
     let me = KeyPair()
-    check("a wrong code doesn't pair", Pairing.run(code: "0000-0000-0000-0000", me: me, name: "test", port: 47801, seconds: 1, while: { true }) == nil)
-    guard let pc = Pairing.run(code: code, me: me, name: "Test phone", port: 47801, while: { true }) else { check("pairs", false); return }
+    check("a wrong code doesn't pair", Pairing.run(code: "0000-0000-0000-0000", me: me, name: "test", port: 47801, seconds: 1, outside: false, while: { true }) == nil)
+    guard let pc = Pairing.run(code: code, me: me, name: "Test phone", port: 47801, outside: false, while: { true }) else { check("pairs", false); return }
     check("pairs with a named PC", !pc.name.isEmpty)
     let lock = NSLock(); var got: [Picture] = [], ages: [Int] = [], screen: ScreenInfo?, cursor: CursorPlace?, shape: Shape?, states: [LinkState] = []
-    let link = Link(pc: pc, me: me, port: 47801)
+    let link = Link(pc: pc, me: me, port: 47801); link.outside = false
     link.onState = { s in lock.lock(); states.append(s); lock.unlock() }
     link.onPicture = { p in let a = link.age(p.at); lock.lock(); got.append(p); if let a { ages.append(a) }; lock.unlock() }
     link.onScreen = { s in lock.lock(); screen = s; lock.unlock() }; link.onCursor = { c in lock.lock(); cursor = c; lock.unlock() }; link.onShape = { s in lock.lock(); shape = s; lock.unlock() }
@@ -140,9 +140,9 @@ func live(_ code: String, _ ip: String, _ seconds: Int) {
 func ended(_ code: String, _ ip: String) {
     let address = ip.split(separator: ".").compactMap { UInt32($0) }.reduce(0) { $0 << 8 | $1 }, me = KeyPair()
     UDP.extra = [address]
-    guard let pc = Pairing.run(code: code, me: me, name: "Test phone", port: 47801, while: { true }) else { check("pairs", false); return }
+    guard let pc = Pairing.run(code: code, me: me, name: "Test phone", port: 47801, outside: false, while: { true }) else { check("pairs", false); return }
     let lock = NSLock(); var told = false, back = false
-    let a = Link(pc: pc, me: me, port: 47801), b = Link(pc: pc, me: me, port: 47801)
+    let a = Link(pc: pc, me: me, port: 47801), b = Link(pc: pc, me: me, port: 47801); a.outside = false; b.outside = false
     a.onPcEnded = { lock.lock(); told = true; lock.unlock() }; b.onState = { s in if s == .connected { lock.lock(); back = true; lock.unlock() } }
     a.start(); let began = Now.ms
     while Now.ms - began < 8000 { usleep(100_000); a.button(0, down: true, at: (1, 1)); a.button(0, down: false, at: (1, 1)); lock.lock(); let t = told; lock.unlock(); if t { break } }
@@ -172,9 +172,20 @@ func ears() {
 }
 /// From anywhere on the internet to a PC program started with -trial. Prints no addresses.
 func away(_ key: String, _ seconds: Int) {
-    let k = un(key); guard k.count == 96, let me = KeyPair(secret: Array(k[0..<32])) else { check("a key", false); return }
+    let pc: PC, me: KeyPair
+    if key.contains("-") {          // a code: pairs first
+        me = KeyPair(); let t = Now.ms
+        check("a wrong code doesn't pair from outside", Pairing.run(code: "0000-0000-0000-0000", me: me, name: "test", seconds: 1, while: { true }) == nil)
+        print("the wrong code took \(Now.ms - t) ms"); let u = Now.ms
+        guard let p = Pairing.run(code: key, me: me, name: "Outside phone", trouble: { print("trouble: \($0)") }, while: { true }) else { check("pairs from outside", false); return }
+        check("pairs from outside", !p.name.isEmpty && p.address == 0); print("paired after \(Now.ms - u) ms"); pc = p
+        check("the code works only once", Pairing.run(code: key, me: KeyPair(), name: "another", seconds: 1, while: { true }) == nil)
+    } else {
+        let k = un(key); guard k.count == 96, let m = KeyPair(secret: Array(k[0..<32])) else { check("a key", false); return }
+        me = m; pc = PC(key: Array(k[32...]), name: "", address: 0)
+    }
     let lock = NSLock(); var got = 0, ages: [Int] = [], at: Int64 = 0, sizes = Set<Int>(), states: [LinkState] = []
-    let link = Link(pc: PC(key: Array(k[32...]), name: "", address: 0), me: me), began = Now.ms
+    let link = Link(pc: pc, me: me), began = Now.ms
     link.onState = { s in lock.lock(); states.append(s); if s == .connected, at == 0 { at = Now.ms }; lock.unlock() }
     link.onTrouble = { print("trouble: \($0)") }
     link.onScreen = { s in lock.lock(); sizes.insert(s.videoHeight); lock.unlock() }

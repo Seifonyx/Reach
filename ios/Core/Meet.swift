@@ -112,7 +112,7 @@ final class Away {
     private let fd: Int32, place: Place, hello: [UInt8], ear: Ear, began = Now.ms, call = Crypt.random(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
     private final class Book { let lock = NSLock(); var doors: [(Int, Door)] = [] }
     private let book = Book()
-    private var asked: [[UInt8]: Int] = [:], seen: [Int: Door] = [:], askedAt: Int64 = 0, calledAt: Int64 = 0, knockedAt: Int64 = 0, answeredAt: Int64 = 0
+    private var asked: [[UInt8]: Int] = [:], seen: [Int: Door] = [:], askedAt: Int64 = 0, calledAt: Int64 = 0, sealed = "", calls = 0, knockedAt: Int64 = 0, answeredAt: Int64 = 0
     private var targets: [Door] = [], extra: [Int32] = [], turn = 0, lookedAt: Int64 = 0
 
     init(_ fd: Int32, _ place: Place, _ hello: [UInt8]) {
@@ -135,7 +135,7 @@ final class Away {
                 var c = Card(); c.time = UInt32(Date().timeIntervalSince1970); c.call = call
                 for d in seen.values where !c.at.contains(d) { c.at.append(d) }
                 hard = c.at.count > 1; c.hard = hard
-                ear.post(place.call, place.seal(c.bytes)); calledAt = now
+                sealed = place.seal(c.bytes); ear.post(place.call, sealed); calledAt = now; calls = 1
             } else if now - began > 8000 { end = .noInternet }
             return
         }
@@ -147,6 +147,8 @@ final class Away {
                 if hard { UDP.allowMany(); while extra.count < 220, let s = UDP.open(small: true) { extra.append(s) } }
                 break
             }
+            // Once more: the PC may have been opening its line just then. It takes a call only once.
+            if answeredAt == 0, calls == 1, now - calledAt > 2500 { calls = 2; ear.post(place.call, sealed) }
             if answeredAt == 0 { if now - calledAt > 8000 { end = .noAnswer }; return }
         }
         if now - knockedAt >= 200 {

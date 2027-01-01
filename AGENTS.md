@@ -31,6 +31,7 @@ known about the owner's PC and line, and the plan for away from home) are only o
   The phone asks STUN servers for its own address, leaves it there sealed, the PC answers with its own, and both send first. Everything after that goes
   directly. Places and seal come from both lasting keys. Each service sees sealed text and both internet addresses, no more. ntfy.sh allows 250
   messages a day for one address, so the phone waits longer after each failed try (60 s at most).
+- Pairing works from outside too: while a code is shown the PC also listens at a place made from the code.
 - A network that gives a new door to everybody: the phone opens 220 sockets and the PC guesses 2000 doors.
 - From outside the bit rate starts at 2.5 Mbit/s and ends at 8 (mobile data); below 1.8 the picture becomes 1280x720 at 30, above 4.5 full size again. The rate goes up only when it is used.
 - Tandem doesn't tell an app that it was left. So the PC ends a silent connection after 8 s, and the phone opens a new one after 3 s of silence.
@@ -50,7 +51,7 @@ for games but has no files. Both need a prebuilt Windows program with a service.
 - `wsl bash ios/test.sh` tests the phone's core (3 s). `wsl bash ios/test.sh build`, then `pc\live.cmd` runs it against the PC program.
   Both listen on their own machine only and are joined through a pipe. Never let a test listen on anything but loopback: Windows then asks the
   owner about its firewall (it did on 1 January 2027, and made two rules by itself that block `tests.exe`; leave them).
-- From outside: `Reach.exe -trial <folder>` shows a made picture to a made-up phone (key in `<folder>\key.txt`, Reach itself closed), and `coretest away <key> <seconds>`
+- From outside: `Reach.exe -trial <folder>` shows a made picture to a made-up phone (key in `<folder>\key.txt`, a pairing code in `code.txt`, Reach itself closed), and `coretest away <key or code> <seconds>`
   on a machine elsewhere connects to it. `coretest ears` tries the message services.
 - The app: push, and `.github/workflows/ios.yml` builds the unsigned .ipa and runs it on a simulator (`-demo` plays `sample.h264`, a made picture
   from the PC's encoder). `gh run download` gives `Reach.ipa`, `results.txt` and the screenshots.
