@@ -18,6 +18,14 @@
       <Setter Property="Background" Value="#2A2F39"/><Setter Property="Foreground" Value="#F2F4F8"/><Setter Property="FontWeight" Value="Normal"/><Setter Property="Height" Value="34"/>
     </Style>
     <Style x:Key="Card" TargetType="Border"><Setter Property="Background" Value="#1E2127"/><Setter Property="CornerRadius" Value="14"/><Setter Property="Padding" Value="18"/><Setter Property="Margin" Value="0,0,0,12"/></Style>
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="6"/><Setter Property="MinWidth" Value="6"/><Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
+        <Track x:Name="PART_Track" IsDirectionReversed="True" Width="6">
+          <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb"><Border CornerRadius="3" Background="#4A5160"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+        </Track>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
   </Window.Resources>
   <StackPanel Margin="22,20,22,12">
     <Border Style="{StaticResource Card}">
