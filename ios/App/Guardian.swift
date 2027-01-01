@@ -14,12 +14,21 @@ final class Guardian: ObservableObject {
     /// A phone without any code can't be asked.
     static var possible: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) }
 
-    func close() { if on, Guardian.possible { locked = true } }
+    func close() {
+        guard on, !locked, Guardian.possible else { return }
+        locked = true
+        // An opened file, a sheet or the keyboard would lie over the lock.
+        for case let s as UIWindowScene in UIApplication.shared.connectedScenes { for w in s.windows { w.endEditing(true); if w.rootViewController?.presentedViewController != nil { w.rootViewController?.dismiss(animated: false) } } }
+    }
     func left() { if !locked { since = Date() } }
     func back() { if let s = since, Date().timeIntervalSince(s) > 60 { close() }; since = nil; if locked { ask() } }
 
+    /// For the tests: locked for good, as the simulator has no code to ask for.
+    private var shown = false
+    func demo() { shown = true; locked = true }
+
     func ask() {
-        guard locked, !busy else { return }
+        guard locked, !busy, !shown else { return }
         busy = true
         let c = LAContext()
         c.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Reach controls your PC.") { [weak self] ok, e in DispatchQueue.main.async {

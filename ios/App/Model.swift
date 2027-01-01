@@ -272,6 +272,7 @@ final class Model: ObservableObject {
         status = Demo.status; apps = Demo.apps; pinned = Demo.apps.prefix(8).map(\.id); recent = []; windows = Demo.windows
         UserDefaults.standard.set(true, forKey: "guided")
         open = ProcessInfo.processInfo.arguments.contains("-screen")
+        if ProcessInfo.processInfo.arguments.contains("-locked") { guardian.demo() }
         player.demo()
     }
 }

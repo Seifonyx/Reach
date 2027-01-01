@@ -54,6 +54,10 @@ final class ReachTests: XCTestCase {
         a.buttons["Done"].tap(); a.buttons["Back to Reach"].tap(); XCTAssert(a.buttons["open"].waitForExistence(timeout: 5))
     }
 
+    func testLocked() {
+        let a = open("-demo", "-screen", "-locked"); XCTAssert(a.buttons["Unlock"].waitForExistence(timeout: 20)); sleep(1); shot("9 locked")
+        XCTAssertFalse(a.buttons["open"].exists || a.buttons["settings"].exists, "the first page can't be reached"); XCTAssertFalse(screen(a).exists || a.buttons["Tools"].exists, "the PC's screen can't be reached")
+    }
     func testHome() {
         let a = open("-demo"); XCTAssert(a.buttons["open"].waitForExistence(timeout: 20)); sleep(1); shot("10 home")
         XCTAssertEqual(a.otherElements["sound check"].value as? String, "sound right", "the PC's AAC is decoded")
