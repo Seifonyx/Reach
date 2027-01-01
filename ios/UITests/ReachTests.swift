@@ -33,6 +33,7 @@ final class ReachTests: XCTestCase {
         XCTAssert(desk.waitForExistence(timeout: 20))
         wait("the film is decoded", a) { s in (s.components(separatedBy: "shown ").last?.split(separator: ",").first).flatMap { Int($0) } ?? 0 > 40 }
         shot("2 upright")
+        XCTAssertFalse(a.buttons["open"].exists, "the page behind the screen can't be reached")
         XCUIDevice.shared.orientation = .landscapeLeft; sleep(1)
         shot("3 sideways")
         desk.coordinate(withNormalizedOffset: .init(dx: 0.4, dy: 0.4)).tap(); wait("a tap clicks", a) { $0.hasSuffix("click") }
@@ -46,7 +47,8 @@ final class ReachTests: XCTestCase {
         XCTAssert(a.buttons["key Ctrl"].isSelected)
         a.buttons["key Esc"].tap(); wait("keys arrive", a) { $0.contains("key17") && $0.hasSuffix("key27") }
         XCTAssertFalse(a.buttons["key Ctrl"].isSelected, "Ctrl is let go after one key")
-        a.buttons["More"].tap(); XCTAssert(a.buttons["do Undo"].waitForExistence(timeout: 5)); sleep(1); shot("6 tools")
+        let more = a.buttons.matching(identifier: "More").allElementsBoundByIndex.map { "\($0.identifier)/\($0.label) \($0.frame)" }; XCTAssert(more.isEmpty || more.allSatisfy { $0.hasPrefix("more") }, "called More: \(more)")
+        a.buttons["Tools"].tap(); XCTAssert(a.buttons["do Undo"].waitForExistence(timeout: 5)); sleep(1); shot("6 tools")
         XCUIDevice.shared.orientation = .landscapeLeft; sleep(1); shot("7 tools sideways"); XCUIDevice.shared.orientation = .portrait; sleep(1)
         a.buttons["Switch window"].tap(); XCTAssert(a.staticTexts["Discover Weekly"].waitForExistence(timeout: 5)); shot("8 windows")
         a.buttons["Done"].tap(); a.buttons["Back to Reach"].tap(); XCTAssert(a.buttons["open"].waitForExistence(timeout: 5))

@@ -57,7 +57,7 @@ struct DeskView: View {
                 tool("house.fill", "Back to Reach", on: false) { keyboard = false; model.closeScreen() }
                 tool(model.trackpad ? "rectangle.and.hand.point.up.left.filled" : "hand.tap.fill", model.trackpad ? "Use touch" : "Use trackpad", on: false) { model.trackpad.toggle(); model.say(model.trackpad ? "Trackpad: slide to move the pointer" : "Touch: tap where you want to click") }
                 tool("keyboard", "Keyboard", on: keyboard) { keyboard.toggle(); if keyboard { close() } }
-                tool("ellipsis", "More", on: panel) { keyboard = false; withAnimation(.snappy(duration: 0.2)) { panel.toggle() } }
+                tool("ellipsis", "Tools", on: panel) { keyboard = false; withAnimation(.snappy(duration: 0.2)) { panel.toggle() } }
             }
             tool(bar ? "chevron.right" : "slider.horizontal.3", bar ? "Hide controls" : "Show controls", on: false) { close(); withAnimation(.snappy(duration: 0.2)) { bar.toggle() } }
         }
