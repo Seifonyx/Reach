@@ -9,7 +9,7 @@ struct ReachApp: App {
             Root(model: model)
                 .preferredColorScheme(.dark)
                 .tint(Look.accent)
-                .onChange(of: phase) { _, p in model.phase(active: p != .background) }
+                .onChange(of: phase) { _, p in model.rest.scene(active: p != .background) }
         }
     }
 }

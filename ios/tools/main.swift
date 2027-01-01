@@ -151,6 +151,9 @@ func ended(_ code: String, _ ip: String) {
 }
 
 func meets() {
+    func state(_ magic: [UInt8], _ hidden: UInt8) -> [UInt8] { magic + [UInt8](repeating: 9, count: 36) + [hidden, 0, 0, 0] }
+    let t: [UInt8] = [0x31, 0x41, 0x44, 0x54]
+    check("knows when Tandem shows another app", TandemState.hidden(state(t, 1)) == true && TandemState.hidden(state(t, 0)) == false && TandemState.hidden(state([1, 2, 3, 4], 1)) == nil && TandemState.hidden([]) == nil)
     let p = Place([UInt8](repeating: 0, count: 32))
     check("the meeting place, the same as the PC's", p.call == "reacha739bfe2673d571bc1e73ea850717131" && p.call != p.reply)
     let c = Card(p.open("BwcHBwcHBwcHBwcHBwcHB8G2pxlbrmSX8KaWsC2fqsVkPxTz3ChIPBXNhHb7hK+Xsg=="))

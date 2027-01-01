@@ -18,6 +18,7 @@ final class Model: ObservableObject {
     private(set) var link: Link?
     let demo = ProcessInfo.processInfo.arguments.contains("-demo")
     private var meter: Timer?
+    let rest = Rest()
 
     init() {
         trackpad = UserDefaults.standard.bool(forKey: "trackpad")
@@ -27,6 +28,7 @@ final class Model: ObservableObject {
             player.demo()
             return
         }
+        rest.changed = { [weak self] r in self?.rested(r) }
         if ProcessInfo.processInfo.arguments.contains("-fresh") { return }
         pc = Kept.pc
         if pc != nil { connect() }
@@ -53,8 +55,9 @@ final class Model: ObservableObject {
         l.onPicture = { [player] p in player.show(p) }
         l.onCursor = { [player] c in player.cursorMoved(c) }
         l.onShape = { [player] s in player.cursorShape(s) }
+        l.want(width: 1920, height: 1080, fps: 60, playing: !rest.resting)
         l.start()
-        UIApplication.shared.isIdleTimerDisabled = true
+        UIApplication.shared.isIdleTimerDisabled = !rest.resting
         meter = .scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.measure() }
     }
     private func became(_ s: LinkState, _ l: Link) {
@@ -63,7 +66,7 @@ final class Model: ObservableObject {
         if s == .connected { trouble = nil; player.startOver(); l.stats("connected " + l.way) }
     }
     private func measure() {
-        guard let link, state == .connected, let n = player.take(seconds: 5) else { return }
+        guard let link, state == .connected, !rest.resting, let n = player.take(seconds: 5) else { return }
         numbers = "\(n.perSecond) pictures a second\n\(n.age) ms behind the PC\n\(link.rtt) ms there and back"
         link.stats("\(n.perSecond) pictures a second, \(n.age) ms old when shown (95% \(n.worst) ms), decoded in \(n.decode) ms, lost \(link.counters.lostPercent)%, waiting \(link.counters.queue) ms, there and back \(link.rtt) ms, decoder stopped \(n.failed) times")
     }
@@ -76,7 +79,12 @@ final class Model: ObservableObject {
     func forget() { close(); pc = nil; Kept.pc = nil }
 
     /// Away, the PC stops sending pictures; back, it starts with a whole one. After a longer break the link finds the PC again by itself.
-    func phase(active: Bool) { link?.want(width: 1920, height: 1080, fps: 60, playing: active) }
+    private func rested(_ r: Bool) {
+        guard let link else { return }
+        link.want(width: 1920, height: 1080, fps: 60, playing: !r)
+        UIApplication.shared.isIdleTimerDisabled = !r
+        if !r { _ = player.take(seconds: 1); link.pictureBroken() }      // iOS may have thrown away what was on the screen
+    }
 
     func pair(_ code: String) {
         guard !pairing, let me = Kept.me() else { return }

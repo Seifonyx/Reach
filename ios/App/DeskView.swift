@@ -104,7 +104,7 @@ final class DeskController: UIViewController {
             draw()
         }
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(away), name: UIApplication.willResignActiveNotification, object: nil)
+        for n in [UIApplication.willResignActiveNotification, Rest.began] { NotificationCenter.default.addObserver(self, selector: #selector(away), name: n, object: nil) }
     }
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
@@ -167,6 +167,7 @@ final class DeskController: UIViewController {
     // MARK: fingers
 
     private func touched(_ kind: Surface.Touch, _ touches: Set<UITouch>, _ event: UIEvent?) {
+        model.rest.touched()
         for t in touches {
             let key = ObjectIdentifier(t), q = t.location(in: surface), p = Spot(x: q.x - inset.x, y: q.y - inset.y)
             switch kind {
