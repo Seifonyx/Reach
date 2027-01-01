@@ -21,12 +21,12 @@ namespace Reach {
     public EndPoint Where;
     public Gcm Tx, Rx;
     public readonly Replay Seen = new Replay();
-    public Reliable Sure;
+    public Reliable Sure, Bulk; public int Ver = 1, Credits; public bool Sound, Share; public byte[] Wish;
     public long Heard = Clock.Ms, Began = Clock.Ms;
     public bool Live, Far;
     public long Reported = Clock.Ms, ReportedSent;
     public readonly Pace Pace = new Pace();
-    public int Rtt = -1;
+    public int Rtt = -1, Least = 9999;
     long number;
     public long Sent;
     public ulong NextNumber() { return (ulong)Interlocked.Increment(ref number); }
@@ -49,6 +49,10 @@ namespace Reach {
     byte[] lastPair, lastPairAnswer; long lastPairAt;
     byte[] lastHello, lastWelcome; long lastHelloAt;
     public event Action Changed;
+    public IDesk Desk = null;              // the part that works with the signed-in person's rights: files, apps, clipboard, sound
+    public Action<string, bool, DateTime, int> Ended = null;      // for the list of connections: who, from outside, since, seconds
+    bool off;
+    public bool Off { get { return off; } set { off = value; if (value) { StopPairing(); Disconnect(); } Raise(); } }
     public bool Synthetic = false;         // tests: a made picture in place of the screen, and no input
     public Action<byte[]> Heard = null;    // tests: every message from the phone
 
@@ -129,6 +133,7 @@ namespace Reach {
     void Raw(byte[] p, EndPoint to) { try { socket.SendTo(p, to); } catch (SocketException) { } catch (ObjectDisposedException) { } }
 
     void OnPair(byte[] p, EndPoint from) {
+      if (off) return;
       byte[] answer = null; string paired = null;
       lock (gate) {
         long now = Clock.Ms;
@@ -156,6 +161,7 @@ namespace Reach {
     }
 
     void OnHello(byte[] p, EndPoint from) {
+      if (off) return;
       lock (gate) {
         long now = Clock.Ms;
         if (lastHello != null && Crypt.Same(lastHello, p) && now - lastHelloAt < 5000) { Raw(lastWelcome, from); return; }
@@ -164,11 +170,12 @@ namespace Reach {
         var answer = Answer.Open(store.Me, p, k => store.Find(k) != null, (k, d) => {
           var r = new Reader(d, 0);
           int ver = r.U8(); s.PhoneId = r.U32();
-          if (r.Bad || ver != 1) return null;
+          if (r.Bad || ver < 1) return null;
+          s.Ver = Math.Min(2, ver);
           s.Phone = store.Find(k);
           if (s.Phone == shut && now < shutUntil) return null;
           do s.MyId = BitConverter.ToUInt32(Crypt.Random(4), 0); while (s.MyId == 0 || pending.ContainsKey(s.MyId));
-          return new Writer().U8(1).U32(s.MyId).Str(Environment.MachineName).Done();
+          return new Writer().U8(s.Ver).U32(s.MyId).Str(Environment.MachineName).Done();
         }, out keys);
         if (answer == null) return;
         s.Rx = new Gcm(keys[0]); s.Tx = new Gcm(keys[1]); s.Where = from;
@@ -201,13 +208,14 @@ namespace Reach {
       lock (gate) { old = live; pending.Remove(s.MyId); s.Live = true; live = s; }
       if (old != null) End(old, "another connection took over");
       s.Sure = new Reliable(m => Send(s, m), m => Message(s, m));
+      s.Bulk = new Reliable(m => Send(s, m), m => Message(s, m), true);
       Log.Write("connected: " + Kind4(s.Where));
       s.Far = Kind4(s.Where) != "over the home network";
-      if (s.Far) { s.Pace.Bits = 2500000; s.Pace.Top = 8000000; }     // nobody knows the line yet, and mobile data costs
+      if (s.Far) { s.Pace.Bits = 4000000; s.Pace.Top = 8000000; }     // nobody knows the line yet, and mobile data costs
       Api.timeBeginPeriod(1);
-      if (!Synthetic) Input.WakeScreen();
       video = new Video(this, s, Synthetic);
       video.Start();
+      var k = Desk; if (k != null) k.Phone(true);
       Raise();
     }
 
@@ -233,6 +241,8 @@ namespace Reach {
       lock (gate) { if (live == s) live = null; else if (!s.Live) return; s.Live = false; }
       var v = video;
       if (v != null && v.Session == s) { video = null; v.Stop(); }
+      var k = Desk; if (k != null && live == null) k.Phone(false);
+      var e = Ended; if (e != null) e(s.Phone.Name, s.Far, DateTime.UtcNow.AddMilliseconds(s.Began - Clock.Ms), (int)((Clock.Ms - s.Began) / 1000));
       if (!Synthetic) input.ReleaseAll();
       s.Dispose();
       Api.timeEndPeriod(1);
@@ -251,6 +261,19 @@ namespace Reach {
 
     public void Tell(Session s, byte[] m) { s.Sure.Send(m, Clock.Ms); }
 
+    // From the desk to the phone. Bulk is for what is large: each one is paid back with a credit when it has arrived.
+    public void ToPhone(byte[] m, int way) {
+      var s = live;
+      if (s == null || s.Bulk == null || m.Length == 0) return;
+      if (way == Way.Loose) { if (s.Sound) Send(s, m); }
+      else if (way == Way.Sure) s.Sure.Send(m, Clock.Ms);
+      else { if (m[0] == Say.Chunk) Interlocked.Increment(ref s.Credits); s.Bulk.Send(m, Clock.Ms); }
+    }
+    // The signed-in person's part came or went: what the phone may not know otherwise.
+    public void Somebody() { var s = live; var k = Desk; if (s != null && k != null) ThreadPool.QueueUserWorkItem(_ => { Thread.Sleep(300); if (s.Wish != null) k.From(s.Wish); }); }
+    public void Nobody() { var s = live; if (s != null && s.Sure != null) Tell(s, new Writer(Say.Status).U8(16).U8(0).U8(255).Str(Program_.Version).Str("").Done()); }
+    void Answer_(Session s, int id, byte status, string text) { Tell(s, new Writer(Say.Answer).U16(id).U8(status).Str(text).Done()); }
+
     void Tick() {
       long ping = 0;
       while (running) {
@@ -259,7 +282,9 @@ namespace Reach {
         long now = Clock.Ms;
         if (s == null || s.Sure == null) continue;
         try {
-          s.Sure.Tick(now);
+          s.Sure.Tick(now); s.Bulk.Tick(now);
+          var k = Desk;
+          if (k != null) while (s.Credits > 0 && s.Credits > s.Bulk.Messages) { Interlocked.Decrement(ref s.Credits); k.Credit(); }
           if (now - ping > 500) { ping = now; Send(s, new Writer(In.Ping).U32((uint)now).Done()); }
           if (now - s.Heard > 8000) End(s, "nothing heard for 8 s");
         } catch (Exception e) { Log.Write("tick: " + e.GetType().Name); }
@@ -273,11 +298,13 @@ namespace Reach {
         case In.Ping: Send(s, new Writer(In.Pong).U32(r.U32()).U32((uint)now).Done()); break;
         case In.Pong: {
           int rtt = (int)((uint)now - r.U32());
-          if (rtt >= 0 && rtt < 5000) { s.Rtt = s.Rtt < 0 ? rtt : (s.Rtt * 7 + rtt) / 8; s.Sure.Rtt = s.Rtt; }
+          if (rtt >= 0 && rtt < 5000) { s.Rtt = s.Rtt < 0 ? rtt : (s.Rtt * 7 + rtt) / 8; s.Sure.Rtt = s.Bulk.Rtt = s.Rtt; if (rtt < s.Least) s.Least = s.Bulk.Least = rtt; }
           break;
         }
         case In.Part: s.Sure.OnPart(d); break;
         case In.PartAck: s.Sure.OnAck(r, now); break;
+        case In.Bulk: s.Bulk.OnPart(d); break;
+        case In.BulkAck: s.Bulk.OnAck(r, now); break;
         case In.VideoMissing: { var v = video; if (v != null) v.Again(r); break; }
         case In.Pointer: if (!Synthetic) input.Move(r); break;
         case In.Report: {
@@ -298,11 +325,49 @@ namespace Reach {
         case Say.Wheel: if (!Synthetic) input.Wheel(r.I16(), r.I16()); break;
         case Say.KeyPress: if (!Synthetic) input.Key(r.U16(), r.U8() != 0); break;
         case Say.Text: if (!Synthetic) input.Text(Encoding.UTF8.GetString(r.Rest())); break;
-        case Say.Want: { int w = r.U16(), h = r.U16(), f = r.U8(); bool on = r.U8() != 0; if (!r.Bad && v != null) v.Want(w, h, f, on); break; }
+        case Say.Want: { int w = r.U16(), h = r.U16(), f = r.U8(); bool on = r.U8() != 0; if (!r.Bad && v != null) { Look(s, r.U8()); v.Want(w, h, f, on); } break; }
+        case Say.Wish: { int f = r.U8(); s.Sound = (f & 1) != 0; s.Share = (f & 2) != 0; s.Wish = m; var k = Desk; if (k != null) k.From(m); break; }
+        case Say.Ask: Asked(s, m, r); break;
+        case Say.Clip: case Say.Chunk: { var k = Desk; if (k != null) k.From(m); break; }
         case Say.NeedKey: if (v != null) v.NeedKey(); break;
         case Say.Stats: Log.Write("phone: " + Log.Plain(Encoding.UTF8.GetString(r.Rest()))); break;
         case Say.Bye: End(s, "ended on the phone"); break;
       }
+    }
+
+    // 0 by itself, 1 sharp, 2 saves data
+    void Look(Session s, int q) {
+      if (q == s.Pace.Kind) return;
+      s.Pace.Kind = q;
+      s.Pace.Top = q == 2 ? 1500000 : s.Far ? q == 1 ? 16000000 : 8000000 : Pace.Max;
+      s.Pace.Least = q == 1 ? 2500000 : Pace.Min;
+      s.Pace.Bits = q == 2 ? 1200000 : Math.Max(s.Pace.Bits, s.Far ? 4000000 : 10000000);
+      var v = video; if (v != null) { v.SetBits(s.Pace.Bits); v.Kind = q; }
+    }
+
+    void Asked(Session s, byte[] m, Reader r) {
+      int id = r.U16(), what = r.U8();
+      if (r.Bad) return;
+      if (!Synthetic) {
+        // These need this program's own rights, which may be more than the person's.
+        if (what == Ask_.WindowShow || what == Ask_.WindowClose) {
+          bool ok = what == Ask_.WindowShow ? Windows_.Show(r.U32()) : Windows_.Close(r.U32());
+          Answer_(s, id, (byte)(ok ? 0 : 1), ok ? "" : "That window is gone"); return;
+        }
+        if (what == Ask_.Power) {
+          int p = r.U8(); string why = null;
+          if (p == Power_.Sleep || p == Power_.Restart || p == Power_.ShutDown) {
+            Answer_(s, id, 0, "");
+            Log.Write("the phone asked for: " + (p == Power_.Sleep ? "sleep" : p == Power_.Restart ? "restart" : "shut down"));
+            ThreadPool.QueueUserWorkItem(_ => { Thread.Sleep(600); if (!Power.Do(p, out why)) Log.Write("that didn't work: " + why); });
+            return;
+          }
+          if (p == Power_.ScreenOff) Power.StayAwake();
+        }
+      }
+      var k = Desk;
+      if (k != null && k.There) k.From(m);
+      else { Answer_(s, id, 2, "Nobody is signed in on the PC"); if (what == Ask_.Status) Nobody(); }
     }
 
     // Forgets a phone. If it is the one connected, it is out at once.

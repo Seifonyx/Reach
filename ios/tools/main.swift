@@ -45,7 +45,42 @@ func reliable() {
     }
     check("messages arrive whole, once and in order with a fifth lost", got == sent)
 }
-func video(_ f: UInt32, _ i: Int, _ n: Int, key: Bool = false) -> [UInt8] { Writer(Inside.video).u32(f).u16(i).u16(n).u8(key ? 1 : 0).u32(f * 16).raw([UInt8(f & 255), UInt8(i)]).bytes }
+/// The same made line as in pc/tests: 18 Mbit/s, 20 ms each way.
+func bulks() {
+    for lossy in [0, 2] {
+        var d = Dice(); let a = Reliable(bulk: true), b = Reliable(bulk: true); var ab: [(Int64, [UInt8])] = [], ba: [(Int64, [UInt8])] = [], now: Int64 = 0, free: Int64 = 0, got = 0, sent = 0, fine = true, worst = 0
+        a.send = { free = max(free, now * 1000) + 500; if d.roll(100) >= lossy, free / 1000 - now < 400 { ab.append((free / 1000 + 20, $0)) } }; b.send = { ba.append((now + 20, $0)) }; a.least = 40
+        while now < 9000, got < 150 {
+            while sent < 150, a.messages < 16 { a.post([UInt8(sent)] + [UInt8](repeating: 7, count: 32780), now); sent += 1 }
+            let x = ab.prefix { $0.0 <= now }; ab.removeFirst(x.count); for p in x { for m in b.part(p.1) { fine = fine && m.count == 32781 && m[0] == UInt8(got); got += 1 } }
+            let y = ba.prefix { $0.0 <= now }; ba.removeFirst(y.count); for p in y { a.acked(p.1, now) }
+            a.rtt = 40 + Int(max(0, free / 1000 - now)); if now > 1000 { worst = max(worst, a.rtt - 40) }; if now % 5 == 0 { a.tick(now) }; now += 1
+        }
+        let rate = Double(got * 32781 * 8) / Double(now) / 1000
+        check("files use the line (\(lossy)% lost: \(rate) of 18 Mbit/s), queue \(worst) ms", fine && got == 150 && rate > (lossy == 0 ? 10 : 7) && worst < 260)
+    }
+}
+func sounds() {
+    var p = SoundPackets(); func pcm(_ n: UInt32) -> [UInt8] { Writer(Inside.sound).u8(0).u32(n).raw([1, 2, 3, 4]).bytes }; func aac(_ n: UInt32) -> [UInt8] { Writer(Inside.sound).u8(1).u32(n).u16(1).raw([UInt8(n)]).raw([UInt8(n - 1)]).bytes }
+    check("sound in order, gaps known", p.take(pcm(1)).count == 1 && p.take(pcm(4)) == [.gap, .gap, .samples([1, 2, 3, 4])] && p.take(pcm(3)).isEmpty && p.take(pcm(5)).count == 1 && p.lost == 2)
+    p = SoundPackets(); check("one lost AAC piece is no gap", p.take(aac(7)) == [.aac([7])] && p.take(aac(9)) == [.aac([8]), .aac([9])] && p.take(aac(12)) == [.gap, .aac([11]), .aac([12])])
+    let j = Jitter(milliseconds: 40); var l = [Float](repeating: 9, count: 480), r = l
+    func play() -> Float { j.pull(480, &l, &r); return l.map(abs).max()! }
+    let ten = [Float](repeating: 0.5, count: 960)
+    check("silent until enough is there", play() == 0 && { j.push(ten); return play() == 0 }())
+    for _ in 0..<6 { j.push(ten) }; _ = play(); j.push(ten); check("then it plays, both sides", play() == 0.5 && r[479] == 0.5)
+    for _ in 0..<12 { _ = play() }; check("runs dry without noise", j.dry == 1 && play() == 0)
+    for _ in 0..<40 { j.push(ten) }; let much = j.waiting; for _ in 0..<1500 { j.push(ten); _ = play() }
+    check("too much waiting melts away (\(much) ms to \(j.waiting) ms)", much > 350 && j.waiting < 110 && j.dry == 1)
+}
+func lists() {
+    let s = PCStatus(Writer().u8(1 | 2 | 8).u8(84).u8(30).str("1.0.0").str("Notes").bytes)
+    check("status", s?.battery == 84 && s?.charging == true && s?.locked == true && s?.muted == false && s?.volume == 30 && s?.front == "Notes" && s?.nobody == false && PCStatus([1]) == nil)
+    check("apps", AppItem.list(Writer().u16(2).str("a:x").str("Ecks").str("d:y").str("Why").bytes).map(\.name) == ["Ecks", "Why"] && AppItem.list([0, 9]).isEmpty)
+    let f = FileItem.list(Writer().u16(2).u8(1).str("Pictures").str("").u64(0).u32(0).u8(0).str("a.TAR.GZ").str("").u64(5_000_000_000).u32(9).bytes, in: "C:\\")
+    check("files", f.count == 2 && f[0].kind == .folder && f[0].path == "C:\\Pictures" && f[1].size == 5_000_000_000 && f[1].ending == "gz" && FileItem.join("C:\\a", "b") == "C:\\a\\b")
+}
+func video(_ f: UInt32, _ i: Int, _ n: Int, key: Bool = false) -> [UInt8] { Writer(Inside.video).u32(f).u16(i).u16(n).u8(key ? 1 : 0).u32(f * 16).u16(0).raw([UInt8(f & 255), UInt8(i)]).bytes }
 func pictures() {
     let f = Frames()
     check("nothing before a whole picture", f.add(video(1, 0, 1), 0).isEmpty && f.missing(0).needKey && !f.missing(10).needKey)
@@ -113,8 +148,12 @@ func live(_ code: String, _ ip: String, _ seconds: Int) {
     guard let pc = Pairing.run(code: code, me: me, name: "Test phone", port: 47801, outside: false, while: { true }) else { check("pairs", false); return }
     check("pairs with a named PC", !pc.name.isEmpty)
     let lock = NSLock(); var got: [Picture] = [], ages: [Int] = [], screen: ScreenInfo?, cursor: CursorPlace?, shape: Shape?, states: [LinkState] = []
-    let link = Link(pc: pc, me: me, port: 47801); link.outside = false
-    link.onState = { s in lock.lock(); states.append(s); lock.unlock() }
+    let link = Link(pc: pc, me: me, port: 47801); link.outside = false; link.want(playing: true, quality: 0); link.wish(sound: true, share: false)
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("reach-live-\(getpid())"), files = Transfers(folder: folder)
+    var heard = SoundPackets(), samples = 0, status: PCStatus?, items: [Transfers.Item] = []
+    link.onSound = { p in lock.lock(); for x in heard.take(p) { if case .samples(let b) = x { samples += b.count / 4 } }; lock.unlock() }
+    link.onStatus = { s in lock.lock(); status = s; lock.unlock() }; link.onFile = { files.came($0, $1) }; files.changed = { l in lock.lock(); items = l; lock.unlock() }
+    link.onState = { s in files.link(s == .connected ? link : nil); lock.lock(); states.append(s); lock.unlock() }
     link.onPicture = { p in let a = link.age(p.at); lock.lock(); got.append(p); if let a { ages.append(a) }; lock.unlock() }
     link.onScreen = { s in lock.lock(); screen = s; lock.unlock() }; link.onCursor = { c in lock.lock(); cursor = c; lock.unlock() }; link.onShape = { s in lock.lock(); shape = s; lock.unlock() }
     link.start()
@@ -122,9 +161,17 @@ func live(_ code: String, _ ip: String, _ seconds: Int) {
     while Now.ms - began < Int64(seconds) * 1000 {
         usleep(200_000)
         link.button(0, down: true, at: (1000, 2000)); link.button(0, down: false, at: (1000, 2000)); link.text("س"); typed += 1
-        if typed == 1 { link.stats("test") }
+        if typed == 1 { link.stats("test"); link.ask(.files) { a in guard let t = FileItem.list(a.body, in: "").first else { return }
+            link.ask(.files, Writer().str(t.path).bytes) { b in for f in FileItem.list(b.body, in: t.path) where f.name == "some.bin" { files.get(f) } } } }
+        // Once it is here it goes back under another name, and comes again: both must be the same.
+        lock.lock(); let i = items; lock.unlock()
+        if i.count == 1, i[0].state == .done, let f = i[0].file { let c = folder.appendingPathComponent("copy"); if !FileManager.default.fileExists(atPath: c.path) { try? FileManager.default.copyItem(at: f, to: c); files.put(c, name: "back.bin", to: "") } }
+        if i.count == 2, i[1].state == .done { files.get(FileItem(kind: .file, name: "back.bin", path: FileItem.join(String(i[0].path.dropLast(9)), i[1].saved), size: 0, time: 0)) }
     }
     usleep(300_000); lock.lock()
+    let a = items.first?.file.flatMap { try? Data(contentsOf: $0) }, c = items.last?.file.flatMap { try? Data(contentsOf: $0) }
+    check("a file comes, goes back and comes again the same (\(items.map { "\($0.name) \($0.state) \($0.done)" }))", items.count == 3 && a?.count == 3_000_000 && a == c); try? FileManager.default.removeItem(at: folder)
+    check("the sound comes along (\(samples * 1000 / 48000) ms in \(seconds) s, \(heard.lost) lost)", samples > (seconds - 1) * 47000); check("the PC says how it is", status?.version.isEmpty == false && status?.front == "Test")
     let ok = zip(got, got.dropFirst()).filter { $1.number == $0.number &+ 1 }.count
     check("opens", states.contains(.connected)); check("the screen's size", screen?.width == 1920 && screen?.videoHeight == 1080)
     check("the pointer and its picture", cursor?.on == true && shape?.width == 2)
@@ -199,7 +246,7 @@ func away(_ key: String, _ seconds: Int) {
         me = m; pc = PC(key: Array(k[32...]), name: "", address: 0)
     }
     let lock = NSLock(); var got = 0, ages: [Int] = [], at: Int64 = 0, sizes = Set<Int>(), states: [LinkState] = []
-    let link = Link(pc: pc, me: me), began = Now.ms
+    let link = Link(pc: pc, me: me), began = Now.ms; link.want(playing: true, quality: 0)
     link.onState = { s in lock.lock(); states.append(s); if s == .connected, at == 0 { at = Now.ms }; lock.unlock() }
     link.onTrouble = { print("trouble: \($0)") }
     link.onScreen = { s in lock.lock(); sizes.insert(s.videoHeight); lock.unlock() }
@@ -219,6 +266,6 @@ func away(_ key: String, _ seconds: Int) {
 }
 
 let args = CommandLine.arguments
-if args.count > 1, args[1] == "ears" { ears() } else if args.count > 3, args[1] == "away" { away(args[2], Int(args[3])!) } else if args.count > 3, args[1] == "ended" { ended(args[2], args[3]) } else if args.count > 4, args[1] == "live" { live(args[2], args[3], Int(args[4])!) } else { crypto(); wires(); reliable(); pictures(); hands(); viewports(); fields(); meets() }
+if args.count > 1, args[1] == "ears" { ears() } else if args.count > 3, args[1] == "away" { away(args[2], Int(args[3])!) } else if args.count > 3, args[1] == "ended" { ended(args[2], args[3]) } else if args.count > 4, args[1] == "live" { live(args[2], args[3], Int(args[4])!) } else { crypto(); wires(); reliable(); pictures(); hands(); viewports(); fields(); meets(); bulks(); sounds(); lists() }
 print("Phone core checks: \(right) of \(all) right -- \(right == all ? "PASS" : "FAIL")")
 exit(right == all ? 0 : 1)

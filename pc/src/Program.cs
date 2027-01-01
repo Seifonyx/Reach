@@ -15,7 +15,7 @@ using Forms = System.Windows.Forms;
 
 [assembly: AssemblyTitle("Reach")]
 [assembly: AssemblyProduct("Reach")]
-[assembly: AssemblyVersion("0.3.0")]
+[assembly: AssemblyVersion("1.0.0")]
 
 namespace Reach {
   static class Program {
@@ -44,30 +44,33 @@ namespace Reach {
 
     [STAThread] static int Main(string[] args) {
       if (args.Length == 2 && args[0] == "-trial") return Trial(args[1]);
+      if (args.Length == 1 && args[0] == "-service") { System.ServiceProcess.ServiceBase.Run(new Service()); return 0; }
+      if (args.Length == 2 && args[0] == "-desk") return Service.Desk(int.Parse(args[1]));
+      if (args.Length >= 1 && args[0] == "-install") return Service.Install(args.Length > 1 ? args[1] : null);
+      if (args.Length >= 1 && args[0] == "-uninstall") return Service.Uninstall(args.Length > 1 ? args[1] : null);
       bool first;
       using (var one = new Mutex(true, "Local\\Reach.PC", out first))
-      using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\Reach.PC.Show")) {
+      using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\Reach.PC.Show"))
+      using (var quit = new EventWaitHandle(false, EventResetMode.ManualReset, "Local\\Reach.PC.Quit." + System.Diagnostics.Process.GetCurrentProcess().Id)) {
         if (!first) { AllowSetForegroundWindow(-1); show.Set(); return 0; }   // the running one may come to the front
         Directory.CreateDirectory(Store.Folder);
         Log.File = System.IO.Path.Combine(Store.Folder, "reach.log");
         AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.Write("stopped: " + e.ExceptionObject);
-        Store store; Host host;
-        try { store = new Store(Store.Folder); host = new Host(store, Host.Port); }
+        IReach reach;
+        try { reach = Service.Installed ? (IReach)new Remote() : new Core(new Store(Store.Folder), Store.Folder, true); }
         catch (Exception e) {
           Log.Write("can't start: " + e.Message);
           MessageBox.Show("Reach can't start: " + e.Message, "Reach", MessageBoxButton.OK, MessageBoxImage.Error);
           return 1;
         }
-        var meet = new Meet(host, store);
-        host.Changed += meet.Look;
         var app = new Application(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        var ui = new Ui(app, store, host); ui.Meet = meet; meet.Changed = ui.Later; ui.Refresh();
+        var ui = new Ui(app, reach);
         ThreadPool.RegisterWaitForSingleObject(show, (o, t) => app.Dispatcher.BeginInvoke(new Action(ui.Show)), null, -1, false);
+        ThreadPool.RegisterWaitForSingleObject(quit, (o, t) => app.Dispatcher.BeginInvoke(new Action(app.Shutdown)), null, -1, true);
         if (Array.IndexOf(args, "-quiet") < 0) ui.Show();
         app.Run();
         ui.Close();
-        meet.Dispose();
-        host.Dispose();
+        reach.Dispose();
         Log.Write("closed");
         return 0;
       }
@@ -75,42 +78,50 @@ namespace Reach {
   }
 
   sealed class Ui {
-    readonly Application app; readonly Store store; readonly Host host;
+    readonly Application app; readonly IReach reach;
     readonly Window win; readonly Forms.NotifyIcon tray; readonly Window note; readonly TextBlock noteText;
     bool leaving;
-    public Meet Meet;
     T Get<T>(string n) where T : class { return win.FindName(n) as T; }
     static Brush Paint(string c) { return (Brush)new BrushConverter().ConvertFromString(c); }
 
-    public Ui(Application app, Store store, Host host) {
-      this.app = app; this.store = store; this.host = host;
+    public Ui(Application app, IReach reach) {
+      this.app = app; this.reach = reach;
       var res = Assembly.GetExecutingAssembly();
       using (var s = res.GetManifestResourceStream("Window.xaml")) win = (Window)XamlReader.Load(s);
       using (var s = res.GetManifestResourceStream("Reach.ico")) win.Icon = System.Windows.Media.Imaging.BitmapFrame.Create(s, System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
-      win.Closing += (s, e) => { if (!leaving) { e.Cancel = true; host.StopPairing(); win.Hide(); } };
+      win.Closing += (s, e) => { if (!leaving) { e.Cancel = true; reach.StopPairing(); win.Hide(); } };
       win.StateChanged += (s, e) => app.Dispatcher.BeginInvoke(new Action(BringBack), DispatcherPriority.ApplicationIdle);
       win.SourceInitialized += (s, e) => { int on = 1; DwmSetWindowAttribute(new WindowInteropHelper(win).Handle, 20, ref on, 4); };
-      Get<Button>("Pair").Click += (s, e) => host.StartPairing();
-      Get<Button>("PairStop").Click += (s, e) => host.StopPairing();
-      Get<Button>("End").Click += (s, e) => host.Disconnect();
+      Get<Button>("Pair").Click += (s, e) => reach.Pair();
+      Get<Button>("PairStop").Click += (s, e) => reach.StopPairing();
+      Get<Button>("End").Click += (s, e) => reach.Disconnect();
+      Get<Button>("Switch").Click += (s, e) => reach.Switch(reach.Off);
+      Get<Button>("SetUp").Click += (s, e) => SetUp();
 
       tray = new Forms.NotifyIcon();
       using (var s = res.GetManifestResourceStream("Reach.ico")) tray.Icon = new System.Drawing.Icon(s, Forms.SystemInformation.SmallIconSize);
       var menu = new Forms.ContextMenuStrip();
       menu.Items.Add("Open Reach", null, (s, e) => Show());
-      menu.Items.Add("Disconnect", null, (s, e) => host.Disconnect());
-      menu.Items.Add("Quit", null, (s, e) => { leaving = true; app.Shutdown(); });
-      menu.Opening += (s, e) => menu.Items[1].Enabled = host.Connected != null;
+      menu.Items.Add("Disconnect", null, (s, e) => reach.Disconnect());
+      // As a part of Windows it goes on without this window, so there "turn off" is what keeps phones out.
+      if (reach.Service) menu.Items.Add("Turn off", null, (s, e) => reach.Switch(reach.Off));
+      else menu.Items.Add("Quit", null, (s, e) => { leaving = true; app.Shutdown(); });
+      menu.Opening += (s, e) => { menu.Items[1].Enabled = reach.Connected != null; if (reach.Service) menu.Items[2].Text = reach.Off ? "Turn on" : "Turn off"; };
       tray.ContextMenuStrip = menu;
       tray.MouseClick += (s, e) => { if (e.Button == Forms.MouseButtons.Left) Show(); };
       tray.Visible = true;
 
       note = MakeNote(out noteText);
-      host.Changed += Later;
+      reach.Changed += Later;
       var t = new DispatcherTimer(); t.Interval = TimeSpan.FromSeconds(1); t.Tick += (s, e) => { if (win.IsVisible && shownCode) Refresh(); }; t.Start();
       Refresh();
     }
     bool shownCode;
+
+    void SetUp() {
+      try { using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Launch.Me, "-install") { UseShellExecute = true, Verb = "runas" })) { } }
+      catch (System.ComponentModel.Win32Exception) { }        // the person said no
+    }
 
     public void Show() {
       win.Show();
@@ -138,34 +149,45 @@ namespace Reach {
     public void Close() { tray.Visible = false; tray.Dispose(); }
 
     public void Later() { app.Dispatcher.BeginInvoke(new Action(Refresh)); }
+    void Say(string name, string text) { Get<TextBlock>(name).Text = text; }
+    void See(string name, bool on) { Get<FrameworkElement>(name).Visibility = on ? Visibility.Visible : Visibility.Collapsed; }
     public void Refresh() {
-      string who = host.Connected, code = host.PairingCode;
-      var phones = store.Devices;
-      Get<TextBlock>("State").Text = who != null ? who + " is connected" : phones.Count == 0 ? "No phone paired yet" : "Ready";
-      Get<TextBlock>("Detail").Text = who != null ? "It sees this screen and uses the mouse and keyboard." : phones.Count == 0 ? "Pair your iPhone once. After that it connects by itself." : Meet != null && Meet.Listening ? "Your phone can connect from home and from anywhere else." : "Your phone can connect at home. From elsewhere it can't right now: this PC has no internet connection.";
-      Get<Ellipse>("Dot").Fill = Paint(who != null ? "#7DB8FF" : phones.Count == 0 ? "#6B7280" : "#6FD08C");
-      Get<Button>("End").Visibility = who != null ? Visibility.Visible : Visibility.Collapsed;
-      Get<Border>("PairCard").Visibility = code != null ? Visibility.Visible : Visibility.Collapsed;
-      Get<Button>("Pair").Visibility = code == null ? Visibility.Visible : Visibility.Collapsed;
+      string who = reach.Connected, code = reach.Code; var phones = reach.Phones; bool off = reach.Off, there = reach.There;
+      Say("State", !there ? "Starting" : off ? "Reach is off" : who != null ? who + " is connected" : phones.Count == 0 ? "No phone paired yet" : "Ready");
+      Say("Detail", !there ? "Waiting for Reach's part in Windows." : off ? "No phone can connect until you turn it on." : who != null ? "It can see and control this PC." : phones.Count == 0 ? "Pair your iPhone once. After that it connects by itself."
+        : reach.Listening ? "Your phone can connect from home and from anywhere else." : "Your phone can connect at home. From elsewhere it can't right now: this PC has no internet connection.");
+      Get<Ellipse>("Dot").Fill = Paint(off || !there || phones.Count == 0 ? "#6B7280" : who != null ? "#7DB8FF" : "#6FD08C");
+      See("End", who != null); See("PairCard", code != null); See("Pair", code == null && !off && there); See("Switch", there && who == null && phones.Count > 0); See("SetUpCard", !reach.Service);
+      Get<Button>("Switch").Content = off ? "Turn on" : "Turn off";
+      Get<Button>("Pair").Style = (Style)win.Resources[phones.Count == 0 ? "Main" : "Quiet"]; Get<Button>("Pair").Content = phones.Count == 0 ? "Pair an iPhone" : "Pair another iPhone";
       shownCode = code != null;
-      if (code != null) { Get<TextBlock>("PairCode").Text = code; int s = host.PairingSeconds; Get<TextBlock>("PairLeft").Text = "Works for " + s / 60 + ":" + (s % 60).ToString("00"); }
-      var list = Get<StackPanel>("Phones");
-      list.Children.Clear();
+      if (code != null) { Say("PairCode", code); int s = reach.Seconds; Say("PairLeft", "Works for " + s / 60 + ":" + (s % 60).ToString("00")); }
+
+      var list = Get<StackPanel>("Phones"); list.Children.Clear();
       foreach (var d0 in phones) {
         var d = d0;
         var remove = new Button(); remove.Content = "Remove"; remove.Style = (Style)win.Resources["Quiet"];
         DockPanel.SetDock(remove, Dock.Right);
-        remove.Click += (s, e) => { if (MessageBox.Show(win, "Remove " + d.Name + "? It has to be paired again before it can connect.", "Reach", MessageBoxButton.OKCancel) == MessageBoxResult.OK) host.Forget(d); };
-        var name = new TextBlock(); name.Text = d.Name; name.FontWeight = FontWeights.SemiBold; name.TextTrimming = TextTrimming.CharacterEllipsis;
-        var since = new TextBlock(); since.Text = "Paired " + d.Since.ToLocalTime().ToString("d MMMM yyyy"); since.Foreground = Paint("#9EA6B5"); since.FontSize = 12;
-        var texts = new StackPanel(); texts.Children.Add(name); texts.Children.Add(since);
+        remove.Click += (s, e) => { if (MessageBox.Show(win, "Remove " + d.Name + "? It has to be paired again before it can connect.", "Reach", MessageBoxButton.OKCancel) == MessageBoxResult.OK) reach.Forget(d); };
+        var texts = new StackPanel(); texts.Children.Add(Text(d.Name, true)); texts.Children.Add(Text("Paired " + d.Since.ToLocalTime().ToString("d MMMM yyyy"), false));
         var row = new DockPanel(); row.Children.Add(remove); row.Children.Add(texts);
         var card = new Border(); card.Style = (Style)win.Resources["Card"]; card.Child = row; card.Padding = new Thickness(18, 12, 14, 12);
         list.Children.Add(card);
       }
-      tray.Text = who != null ? "Reach: a phone is connected" : "Reach";
+      var visits = reach.History; var rows = Get<StackPanel>("Visits"); rows.Children.Clear();
+      See("VisitsCard", visits.Count > 0);
+      foreach (var v in visits) {
+        var row = new DockPanel(); row.Margin = new Thickness(0, 0, 8, 8);
+        var at = v.Since.ToLocalTime(); var day = at.Date == DateTime.Today ? "Today" : at.Date == DateTime.Today.AddDays(-1) ? "Yesterday" : at.ToString("d MMMM");
+        var left = Text(day + ", " + at.ToString("t"), true); left.FontWeight = FontWeights.Normal;
+        var right = Text((v.Far ? "from outside" : "at home") + ", " + (v.Seconds < 60 ? "under a minute" : v.Seconds < 5400 ? v.Seconds / 60 + " min" : (v.Seconds / 3600.0).ToString("0.#") + " h"), false);
+        right.VerticalAlignment = VerticalAlignment.Center; DockPanel.SetDock(right, Dock.Right);
+        row.Children.Add(right); row.Children.Add(left); rows.Children.Add(row);
+      }
+      tray.Text = off ? "Reach is off" : who != null ? "Reach: a phone is connected" : "Reach";
       if (who != null) { noteText.Text = who + " is connected"; if (!note.IsVisible) { note.Show(); Place(); } } else note.Hide();
     }
+    static TextBlock Text(string s, bool strong) { var t = new TextBlock(); t.Text = s; t.TextTrimming = TextTrimming.CharacterEllipsis; if (strong) t.FontWeight = FontWeights.SemiBold; else { t.Foreground = Paint("#9EA6B5"); t.FontSize = 12; } return t; }
 
     // Always on top while someone is connected, and left out of the picture the phone gets.
     Window MakeNote(out TextBlock text) {
@@ -174,7 +196,7 @@ namespace Reach {
       w.SizeToContent = SizeToContent.WidthAndHeight; w.ResizeMode = ResizeMode.NoResize;
       text = new TextBlock(); text.Foreground = Paint("#F2F4F8"); text.FontSize = 13; text.VerticalAlignment = VerticalAlignment.Center; text.Margin = new Thickness(8, 0, 12, 0);
       var dot = new Ellipse(); dot.Width = dot.Height = 8; dot.Fill = Paint("#7DB8FF"); dot.VerticalAlignment = VerticalAlignment.Center;
-      var end = new Button(); end.Content = "Disconnect"; end.Style = (Style)win.Resources["Quiet"]; end.Height = 26; end.FontSize = 12; end.Click += (s, e) => host.Disconnect();
+      var end = new Button(); end.Content = "Disconnect"; end.Style = (Style)win.Resources["Quiet"]; end.Height = 26; end.FontSize = 12; end.Click += (s, e) => reach.Disconnect();
       var row = new StackPanel(); row.Orientation = Orientation.Horizontal; row.Children.Add(dot); row.Children.Add(text); row.Children.Add(end);
       var b = new Border(); b.Background = Paint("#F01E2127"); b.CornerRadius = new CornerRadius(0, 0, 12, 12); b.Padding = new Thickness(14, 6, 6, 6); b.Child = row;
       w.Content = b;

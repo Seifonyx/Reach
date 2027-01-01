@@ -29,7 +29,7 @@ final class ReachTests: XCTestCase {
     }
 
     func testScreen() {
-        let a = open("-demo"), desk = screen(a)
+        let a = open("-demo", "-screen"), desk = screen(a)
         XCTAssert(desk.waitForExistence(timeout: 20))
         wait("the film is decoded", a) { s in (s.components(separatedBy: "shown ").last?.split(separator: ",").first).flatMap { Int($0) } ?? 0 > 40 }
         shot("2 upright")
@@ -46,5 +46,28 @@ final class ReachTests: XCTestCase {
         XCTAssert(a.buttons["key Ctrl"].isSelected)
         a.buttons["key Esc"].tap(); wait("keys arrive", a) { $0.contains("key17") && $0.hasSuffix("key27") }
         XCTAssertFalse(a.buttons["key Ctrl"].isSelected, "Ctrl is let go after one key")
+        a.buttons["More"].tap(); XCTAssert(a.buttons["do Undo"].waitForExistence(timeout: 5)); sleep(1); shot("6 tools")
+        XCUIDevice.shared.orientation = .landscapeLeft; sleep(1); shot("7 tools sideways"); XCUIDevice.shared.orientation = .portrait; sleep(1)
+        a.buttons["Switch window"].tap(); XCTAssert(a.staticTexts["Discover Weekly"].waitForExistence(timeout: 5)); shot("8 windows")
+        a.buttons["Done"].tap(); a.buttons["Back to Reach"].tap(); XCTAssert(a.buttons["open"].waitForExistence(timeout: 5))
+    }
+
+    func testHome() {
+        let a = open("-demo"); XCTAssert(a.buttons["open"].waitForExistence(timeout: 20)); sleep(1); shot("10 home")
+        XCTAssertEqual(a.otherElements["sound check"].value as? String, "sound right", "the PC's AAC is decoded")
+        a.swipeUp(); sleep(1); shot("11 home below"); a.buttons["all apps"].tap()
+        let find = a.searchFields.firstMatch; XCTAssert(find.waitForExistence(timeout: 5)); shot("12 apps"); find.tap(); find.typeText("rock")
+        XCTAssert(a.buttons["Rocket League"].waitForExistence(timeout: 5)); XCTAssertFalse(a.buttons["Spotify"].exists)
+    }
+    func testFiles() {
+        let a = open("-demo"); XCTAssert(a.buttons["open"].waitForExistence(timeout: 20)); a.swipeUp()
+        a.buttons["files"].tap(); XCTAssert(a.staticTexts["Downloads"].waitForExistence(timeout: 5)); shot("13 places")
+        a.staticTexts["Downloads"].tap(); XCTAssert(a.staticTexts["Semester plan.pdf"].waitForExistence(timeout: 5)); sleep(1); shot("14 files")
+        a.buttons["send"].tap(); XCTAssert(a.buttons["Photos and videos"].waitForExistence(timeout: 5)); shot("15 send")
+    }
+    func testSettings() {
+        let a = open("-demo"); XCTAssert(a.buttons["settings"].waitForExistence(timeout: 20)); a.buttons["settings"].tap()
+        XCTAssert(a.switches["Ask for Face ID"].waitForExistence(timeout: 5)); sleep(1); shot("16 settings")
+        a.buttons["What the gestures do"].tap(); sleep(1); shot("17 gestures")
     }
 }

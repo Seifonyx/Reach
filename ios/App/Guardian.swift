@@ -1,0 +1,45 @@
+import LocalAuthentication
+import SwiftUI
+
+/// Face ID (or the iPhone's code) before Reach shows anything: whoever holds the phone would hold the PC too.
+final class Guardian: ObservableObject {
+    @Published private(set) var locked = false
+    @Published private(set) var busy = false
+    @Published var on: Bool { didSet { UserDefaults.standard.set(on, forKey: "guard"); if !on { locked = false } } }
+    /// The app was open all along, only out of sight: for a minute it may come back without asking.
+    private var since: Date?
+    var opened: () -> Void = {}
+
+    init() { UserDefaults.standard.register(defaults: ["guard": true]); on = UserDefaults.standard.bool(forKey: "guard") }
+    /// A phone without any code can't be asked.
+    static var possible: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) }
+
+    func close() { if on, Guardian.possible { locked = true } }
+    func left() { if !locked { since = Date() } }
+    func back() { if let s = since, Date().timeIntervalSince(s) > 60 { close() }; since = nil; if locked { ask() } }
+
+    func ask() {
+        guard locked, !busy else { return }
+        busy = true
+        let c = LAContext()
+        c.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Reach controls your PC.") { [weak self] ok, e in DispatchQueue.main.async {
+            guard let self else { return }
+            self.busy = false
+            // Without a code on the phone there is nothing to ask for.
+            if ok || (e as? LAError)?.code == .passcodeNotSet { withAnimation(.easeOut(duration: 0.2)) { self.locked = false }; self.opened() }
+        } }
+    }
+}
+
+struct Cover: View {
+    @ObservedObject var guardian: Guardian
+    var body: some View {
+        VStack(spacing: 22) {
+            Image(systemName: "lock.fill").font(.system(size: 34, weight: .medium)).foregroundStyle(Look.accent)
+            Text("Reach is locked").font(.title3.weight(.semibold))
+            Button { guardian.ask() } label: { Text("Unlock").font(.headline).frame(width: 180, height: 50) }.buttonStyle(.borderedProminent).foregroundStyle(.black).disabled(guardian.busy)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity).background(Look.back.ignoresSafeArea())
+        .onAppear { guardian.ask() }
+    }
+}

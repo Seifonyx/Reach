@@ -22,6 +22,7 @@
   <StackPanel Margin="22,20,22,12">
     <Border Style="{StaticResource Card}">
       <DockPanel>
+        <Button x:Name="Switch" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Content="Turn off" Visibility="Collapsed" VerticalAlignment="Top"/>
         <Button x:Name="End" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Content="Disconnect" Visibility="Collapsed"/>
         <Ellipse x:Name="Dot" Width="10" Height="10" Fill="#6FD08C" VerticalAlignment="Top" Margin="0,7,12,0"/>
         <StackPanel>
@@ -41,6 +42,19 @@
       </StackPanel>
     </Border>
     <StackPanel x:Name="Phones"/>
+    <Border x:Name="VisitsCard" Style="{StaticResource Card}" Padding="18,14,10,8" Visibility="Collapsed">
+      <StackPanel>
+        <TextBlock Text="Connections" FontWeight="SemiBold" Margin="0,0,0,10"/>
+        <ScrollViewer MaxHeight="130" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Visits"/></ScrollViewer>
+      </StackPanel>
+    </Border>
+    <Border x:Name="SetUpCard" Style="{StaticResource Card}" Visibility="Collapsed">
+      <StackPanel>
+        <TextBlock Text="Reach the sign-in screen too" FontWeight="SemiBold"/>
+        <TextBlock Foreground="#9EA6B5" TextWrapping="Wrap" Margin="0,3,0,12" Text="As a part of Windows, Reach also works after a restart, while the PC is locked, and with programs that run as administrator."/>
+        <Button x:Name="SetUp" Style="{StaticResource Quiet}" Content="Set up"/>
+      </StackPanel>
+    </Border>
     <Button x:Name="Pair" Style="{StaticResource Main}" Content="Pair an iPhone"/>
     <TextBlock Foreground="#7F8797" FontSize="12" TextWrapping="Wrap" Margin="0,14,0,6" Text="Only paired phones get an answer. Closing this window keeps Reach running beside the clock."/>
   </StackPanel>

@@ -17,6 +17,7 @@ struct ReachApp: App {
 enum Look {
     static let back = Color(red: 0.071, green: 0.078, blue: 0.094)
     static let raised = Color(red: 0.118, green: 0.129, blue: 0.153)
+    static let key = Color(red: 0.169, green: 0.184, blue: 0.216)
     static let line = Color.white.opacity(0.09)
     static let quiet = Color(red: 0.62, green: 0.65, blue: 0.71)
     static let accent = Color(red: 0.49, green: 0.72, blue: 1.0)
@@ -25,41 +26,25 @@ enum Look {
 
 struct Root: View {
     @ObservedObject var model: Model
+    @ObservedObject var guardian: Guardian
+    init(model: Model) { self.model = model; guardian = model.guardian }
     var body: some View {
         ZStack {
             Look.back.ignoresSafeArea()
-            if model.pc == nil { PairView(model: model) } else if model.open { DeskView(model: model) } else { HomeView(model: model) }
-        }
-    }
-}
-
-/// Between visits: the PC, and the way back in.
-struct HomeView: View {
-    @ObservedObject var model: Model
-    @State private var asks = false
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Reach").font(.system(size: 34, weight: .bold)).padding(.top, 24)
-            Spacer()
-            VStack(alignment: .leading, spacing: 16) {
-                Image(systemName: "desktopcomputer").font(.system(size: 30)).foregroundStyle(Look.accent)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(model.pc?.name ?? "").font(.title2.weight(.semibold))
-                    Text(model.ended ?? "Paired with this iPhone").font(.subheadline).foregroundStyle(Look.quiet)
-                }
-                Button { model.connect() } label: { Text("Connect").font(.headline).frame(maxWidth: .infinity).frame(height: 50) }
-                    .buttonStyle(.borderedProminent).foregroundStyle(.black).accessibilityIdentifier("connect")
+            if model.pc == nil { PairView(model: model) } else {
+                HomeView(model: model)
+                if model.open { DeskView(model: model).background(Color.black.ignoresSafeArea()).transition(.opacity) }
+                if guardian.locked { Cover(guardian: guardian).transition(.opacity) }
             }
-            .padding(20)
-            .background(Look.raised, in: RoundedRectangle(cornerRadius: 22))
-            .overlay(RoundedRectangle(cornerRadius: 22).stroke(Look.line))
-            Spacer()
-            Button("Remove this PC") { asks = true }.font(.subheadline).foregroundStyle(Look.quiet).frame(maxWidth: .infinity).frame(height: 44)
+            if let t = model.toast, !guardian.locked {
+                VStack { Text(t).font(.subheadline.weight(.medium)).multilineTextAlignment(.center).padding(.horizontal, 18).padding(.vertical, 12)
+                    .background(Look.key, in: Capsule()).overlay(Capsule().stroke(Look.line)).padding(.top, 8).padding(.horizontal, 20); Spacer() }
+                    .transition(.move(edge: .top).combined(with: .opacity)).allowsHitTesting(false)
+            }
         }
-        .padding(.horizontal, 20).frame(maxWidth: 520)
-        .confirmationDialog("Remove this PC? You'd have to pair again.", isPresented: $asks, titleVisibility: .visible) {
-            Button("Remove", role: .destructive) { model.forget() }
-        }
+        .animation(.easeOut(duration: 0.18), value: model.open)
+        .sheet(isPresented: $model.guide) { GuideView() }
+        .onOpenURL { model.opened($0) }
     }
 }
 

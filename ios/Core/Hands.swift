@@ -22,6 +22,8 @@ enum Act: Equatable {
 final class Hands {
     enum Mode: String { case touch, trackpad }
     var mode = Mode.touch
+    /// The pointer's and the wheel's speed, 1 is as made. Minus turns the wheel around.
+    var speedUp = 1.0, wheelUp = 1.0
     private enum Doing { case nothing, waiting, moving, held, dragging, two, twoMoving, twoScrolling, over }
     private var doing = Doing.nothing
     private var fingers: [Int: Spot] = [:]
@@ -138,9 +140,9 @@ final class Hands {
         return a
     }
 
-    private func gain(_ speed: Double) -> Double { min(3.2, 1.0 + speed / 450) }
+    private func gain(_ speed: Double) -> Double { min(3.2, 1.0 + speed / 450) * speedUp }
     private func wheel(_ dx: Double, _ dy: Double) -> [Act] {
-        restX -= dx * 3; restY += dy * 3
+        restX -= dx * 3 * wheelUp; restY += dy * 3 * wheelUp
         let x = Int(restX / 10) * 10, y = Int(restY / 10) * 10
         restX -= Double(x); restY -= Double(y)
         return x == 0 && y == 0 ? [] : [.wheel(x, y)]

@@ -7,7 +7,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.3.1"
+    MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1"
     DEVELOPMENT_TEAM: ""
@@ -36,6 +36,9 @@ targets:
         UIStatusBarStyle: UIStatusBarStyleLightContent
         CADisableMinimumFrameDurationOnPhone: true
         ITSAppUsesNonExemptEncryption: false
+        NSFaceIDUsageDescription: Only you should be able to control your PC.
+        NSPhotoLibraryAddUsageDescription: Saves a picture from your PC to your photos.
+        CFBundleURLTypes: [{ CFBundleURLName: io.github.seifonyx.reach, CFBundleURLSchemes: [reach] }]
         NSLocalNetworkUsageDescription: Reach finds your PC on your Wi-Fi and shows its screen.
   ReachUITests:
     type: bundle.ui-testing

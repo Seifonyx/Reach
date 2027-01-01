@@ -21,7 +21,40 @@ namespace Reach {
     readonly HashSet<int> buttons = new HashSet<int>();
     bool any; uint last; int lastX, lastY;
 
-    static bool Send(params One[] i) { return SendInput(i.Length, i, Marshal.SizeOf(typeof(One))) == i.Length; }
+    static bool Send(params One[] i) {
+      if (Moved()) Follow();
+      if (SendInput(i.Length, i, Marshal.SizeOf(typeof(One))) == i.Length) return true;
+      return Follow() && SendInput(i.Length, i, Marshal.SizeOf(typeof(One))) == i.Length;
+    }
+
+    // Windows has several desktops: the person's, and its own one for the lock and sign-in screen. A thread sees and reaches only the one
+    // it is attached to. Only a part of Windows (Reach as a service) may go to the other.
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(int f, bool inherit, int access);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool SetThreadDesktop(IntPtr h);
+    [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr h, int i, byte[] b, int n, out int need);
+    [ThreadStatic] static IntPtr mine; [ThreadStatic] static string name; [ThreadStatic] static int looked;
+    public static bool Service = false;
+    public static bool Follow() {
+      if (!Service) return false;
+      var h = OpenInputDesktop(0, false, 0x10000000);
+      if (h == IntPtr.Zero) return false;
+      if (!SetThreadDesktop(h)) { CloseDesktop(h); return false; }
+      if (mine != IntPtr.Zero) CloseDesktop(mine);
+      mine = h; name = Name(h);
+      return true;
+    }
+    static string Name(IntPtr h) { var b = new byte[256]; int n; return GetUserObjectInformation(h, 2, b, b.Length, out n) ? System.Text.Encoding.Unicode.GetString(b, 0, Math.Max(0, n - 2)) : ""; }
+    // Whether Windows shows another desktop than this thread is on. Asked 10 times a second at most.
+    static bool Moved() {
+      if (!Service || Environment.TickCount - looked < 100 && mine != IntPtr.Zero) return false;
+      looked = Environment.TickCount;
+      return Desktop() != name;
+    }
+    public static string Desktop() {
+      var h = OpenInputDesktop(0, false, 1); if (h == IntPtr.Zero) return null;
+      var n = Name(h); CloseDesktop(h); return n;
+    }
     static One M(int flags, int x, int y, int data) { var o = new One(); o.M.Flags = flags; o.M.X = x; o.M.Y = y; o.M.Data = data; return o; }
 
     public static void WakeScreen() { Send(M(1, 1, 0, 0), M(1, -1, 0, 0)); }

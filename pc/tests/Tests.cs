@@ -23,8 +23,10 @@ namespace Reach {
       if (a.Length > 0 && a[0] == "bench") return Bench(a.Length > 1 && a[1] == "real", null, 4000);
       if (a.Length > 1 && a[0] == "sample") return Bench(false, a[1], 2500);
       if (a.Length > 0 && a[0] == "input") return Pointer();
+      if (a.Length > 0 && a[0] == "look") return Look();
+      if (a.Length > 1 && a[0] == "aac") return Song(a[1]);
       if (a.Length > 1 && a[0] == "serve") return Serve(a[1], a.Length > 2);
-      Crypto(); Wires(); Reliables(); Paces(); Codes(); Stores(); Shakes(); Cursors(); Meets();
+      Crypto(); Wires(); Reliables(); Paces(); Codes(); Stores(); Shakes(); Cursors(); Meets(); Bulks(); Filed(); Lines(); Sounds(); Visits();
       Console.WriteLine("PC checks: " + right + " of " + all + " right -- " + (right == all ? "PASS" : "FAIL"));
       return right == all ? 0 : 1;
     }
@@ -90,6 +92,123 @@ namespace Reach {
       Check("good air goes to the most", p.Bits == Pace.Max);
       for (long t = 60000; t < 90000; t += 250) p.Report(30, 300, t, 99000000);
       Check("never below the least", p.Bits == Pace.Min);
+    }
+
+    // A made line: so many packets a second, a queue in front of it, some lost.
+    static void Bulks() {
+      foreach (int lossy in new[] { 0, 2 }) {
+        var rnd = new Random(9); Reliable a = null, b = null; long now = 0; var ab = new Queue<KeyValuePair<long, byte[]>>(); var ba = new Queue<KeyValuePair<long, byte[]>>(); long free = 0, worst = 0; int got = 0; bool right_ = true;
+        const double perMs = 2;         // about 18 Mbit/s, 20 ms each way
+        a = new Reliable(p => { free = Math.Max(free, now * 1000) + (long)(1000 / perMs); if (rnd.Next(100) >= lossy && free / 1000 - now < 400) ab.Enqueue(new KeyValuePair<long, byte[]>(free / 1000 + 20, p)); }, m => { }, true);
+        b = new Reliable(p => ba.Enqueue(new KeyValuePair<long, byte[]>(now + 20, p)), m => { right_ &= m.Length == 32781 && m[0] == (byte)got; got++; }, true);
+        a.Least = 40; int sent = 0;
+        for (; now < 20000 && got < 600; now++) {
+          while (sent < 600 && a.Messages < 24) { var m = new byte[32781]; m[0] = (byte)sent++; a.Send(m, now); }
+          while (ab.Count > 0 && ab.Peek().Key <= now) b.OnPart(ab.Dequeue().Value);
+          while (ba.Count > 0 && ba.Peek().Key <= now) a.OnAck(new Reader(ba.Dequeue().Value, 1), now);
+          a.Rtt = 40 + (int)Math.Max(0, free / 1000 - now); if (now > 3000) worst = Math.Max(worst, a.Rtt - 40);
+          if (now % 10 == 0) a.Tick(now);
+        }
+        double rate = got * 32781.0 * 8 / Math.Max(1, now) / 1000;
+        Check("files use the line (" + lossy + "% lost: " + rate.ToString("0.0") + " of 18 Mbit/s) and leave room for taps (" + worst + " ms at most)", right_ && got == 600 && rate > (lossy == 0 ? 11 : 9) && worst < 260);
+      }
+    }
+
+    static byte[] Call(Desk d, List<byte[]> got, int what, byte[] body) {
+      int id; lock (got) { got.Clear(); id = 77; }
+      d.From(Bytes.Join(new Writer(Say.Ask).U16(id).U8(what).Done(), body));
+      for (int i = 0; i < 300; i++) { Thread.Sleep(10); lock (got) { var m = got.Find(x => x[0] == Say.Answer && x[2] == id); if (m != null) return m; } }
+      return new byte[4];
+    }
+    static void Filed() {
+      var dir = Path.Combine(Path.GetTempPath(), "reach-files-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir);
+      var got = new List<byte[]>(); var d = new Desk((m, w) => { lock (got) got.Add(m); }, dir); d.Phone(true);
+      try {
+        var data = new byte[200000]; new Random(3).NextBytes(data); File.WriteAllBytes(Path.Combine(dir, "file10.bin"), data); File.WriteAllText(Path.Combine(dir, "file2.txt"), "x"); Directory.CreateDirectory(Path.Combine(dir, "zzz"));
+        var r = new Reader(Call(d, got, Ask_.Files, new Writer().Str(dir).Done()), 3); var names = new List<string>();
+        bool ok = r.U8() == 0; for (int n = r.U16(); n > 0; n--) { r.U8(); names.Add(r.Str()); r.Str(); r.U64(); r.U32(); }
+        Check("a folder: folders first, then numbers in their order (" + string.Join(", ", names) + ")", ok && !r.Bad && string.Join(",", names) == "zzz,file2.txt,file10.bin");
+        r = new Reader(Call(d, got, Ask_.Files, new Writer().Str("C:\\Windows").Done()), 3); Check("tests see nothing else", r.U8() == 1);
+        r = new Reader(Call(d, got, Ask_.Files, new Writer().Str(dir + "\\..").Done()), 3); Check("nor by a way around", r.U8() == 1);
+        r = new Reader(Call(d, got, Ask_.Get, new Writer().U32(5).Str(Path.Combine(dir, "file10.bin")).U64(0).U64(0).U32(0).Done()), 3);
+        ok = r.U8() == 0; long size = r.U64(); uint time = r.U32(); Thread.Sleep(200);
+        var back = new MemoryStream(); lock (got) foreach (var m in got) if (m[0] == Say.Chunk) { var c = new Reader(m, 5); ok &= c.U64() == back.Length; var x = c.Rest(); back.Write(x, 0, x.Length); }
+        Check("a file comes whole", ok && size == 200000 && Crypt.Same(back.ToArray(), data));
+        r = new Reader(Call(d, got, Ask_.Get, new Writer().U32(6).Str(Path.Combine(dir, "file10.bin")).U64(190000).U64(size).U32(time).Done()), 3); r.U8(); r.U64(); r.U32();
+        Check("and goes on where it stopped", r.U64() == 190000);
+        r = new Reader(Call(d, got, Ask_.Get, new Writer().U32(7).Str(Path.Combine(dir, "file10.bin")).U64(190000).U64(size).U32(time - 9).Done()), 3); r.U8(); r.U64(); r.U32();
+        Check("but not when it was changed", r.U64() == 0);
+        for (int go = 0; go < 2; go++) {        // half, then away, then the rest
+          r = new Reader(Call(d, got, Ask_.Put, new Writer().U32(8).Str("").Str("file2.txt").U64(200000).Str("abc123").Done()), 3); r.U8(); long at = r.U64();
+          Check("an upload starts at " + at, at == (go == 0 ? 0 : 100000));
+          for (long p = at; p < at + 100000; p += 20000) d.From(new Writer(Say.Chunk).U32(8).U64(p).Raw(Bytes.Slice(data, (int)p, 20000)).Done());
+          if (go == 0) { d.Phone(false); d.Phone(true); }
+        }
+        Thread.Sleep(100); byte[] done; lock (got) done = got.Find(m => m[0] == Say.Done);
+        Check("never over another file", done != null && done[5] == 1 && new Reader(done, 6).Str() == "file2 (2).txt" && Crypt.Same(File.ReadAllBytes(Path.Combine(dir, "file2 (2).txt")), data) && Directory.GetFiles(dir, "*part").Length == 0);
+        Check("names Windows can't have", Files.Clean("a/b:c?.txt") == "a_b_c_.txt" && Files.Clean("..\\..\\x") == ".._.._x" && Files.Clean("con.txt") == "_con.txt" && Files.Clean(" . ") == "File" && Files.Clean("صورة.png") == "صورة.png");
+      } finally { d.Dispose(); Directory.Delete(dir, true); }
+    }
+
+    static void Lines() {
+      var name = "Reach.Test." + Guid.NewGuid().ToString("N"); var got = new List<byte[]>();
+      using (var s = new System.IO.Pipes.NamedPipeServerStream(name, System.IO.Pipes.PipeDirection.InOut, 1, System.IO.Pipes.PipeTransmissionMode.Byte, System.IO.Pipes.PipeOptions.Asynchronous))
+      using (var c = new System.IO.Pipes.NamedPipeClientStream(".", name, System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.Asynchronous)) {
+        var t = new Thread(() => s.WaitForConnection()); t.Start(); c.Connect(2000); t.Join();
+        Line a = null, b = null; a = new Line(s, (k, d) => { lock (got) got.Add(d); }); b = new Line(c, (k, d) => a.Send(k, d));
+        b = new Line(c, (k, d) => { b.Send(k, d); });
+        new Thread(a.Read).Start(); new Thread(b.Read).Start();
+        for (int i = 0; i < 200; i++) a.Send((byte)i, new byte[i * 500]);
+        for (int i = 0; i < 300; i++) { Thread.Sleep(10); lock (got) if (got.Count == 200) break; }
+        bool ok; lock (got) { ok = got.Count == 200; for (int i = 0; ok && i < 200; i++) ok = got[i].Length == i * 500; }
+        Check("the line between the two parts, both ways at once", ok); a.Dispose(); b.Dispose();
+      }
+    }
+
+    static void Sounds() {
+      int n = 0, bytes = 0; var q = new List<byte[]>();
+      using (var s = new Sound(m => { lock (q) { q.Add(m); } }, true)) {
+        s.Set(1); Thread.Sleep(500); lock (q) { n = q.Count; foreach (var m in q) bytes += m.Length; q.Clear(); }
+        Check("sound at home: 200 packets a second of 5 ms (" + n + ")", n > 85 && n < 115 && bytes == n * 966);
+        s.Set(2); Thread.Sleep(700); lock (q) { var a = q.FindAll(m => m[1] == 1); n = a.Count; bytes = 0; foreach (var m in a) bytes += m.Length; var x = a.Count > 3 ? new Reader(a[a.Count - 1], 6) : null;
+          Check("and from outside: 47 a second, small, with the one before (" + n + ", " + (n == 0 ? 0 : bytes / n) + " bytes)", n > 20 && n < 40 && bytes / n < 900 && x != null && x.Raw(x.U16()).Length > 100 && x.Left > 100); }
+      }
+    }
+    // A piece of AAC for the phone's tests: each packet after its length.
+    static int Song(string file) {
+      var q = new List<byte[]>(); using (var s = new Sound(m => { lock (q) q.Add(m); }, true)) { s.Set(2); Thread.Sleep(1500); }
+      using (var f = File.Create(file)) foreach (var m in q) { var l = new Writer().U32((uint)m.Length).Done(); f.Write(l, 0, 4); f.Write(m, 0, m.Length); }
+      Console.WriteLine(q.Count + " packets"); return 0;
+    }
+
+    static void Visits() {
+      var dir = Path.Combine(Path.GetTempPath(), "reach-visits-" + Guid.NewGuid().ToString("N"));
+      try {
+        var s = new Store(dir); var t = DateTime.UtcNow.AddHours(-3);
+        s.Visited("One", true, t, 60); s.Visited("One", true, t.AddSeconds(70), 30); s.Visited("One", false, t.AddHours(1), 5);
+        var h = new Store(dir).History; Check("visits are kept, and a short break isn't a new one", h.Count == 2 && !h[0].Far && h[1].Seconds == 100 && h[1].Far);
+        var to = Path.Combine(dir, "service"); s.Add(Key.Make().Public, "Phone"); Store.Move(s, to); var m = new Store(to, true);
+        Check("the phones move to the service", Crypt.Same(m.Me.Public, s.Me.Public) && m.Devices.Count == 1 && m.Devices[0].Name == "Phone");
+      } finally { Directory.Delete(dir, true); }
+    }
+
+    // What is really on this PC. Only numbers come out. Nothing is changed.
+    static int Look() {
+      bool muted; int v = Volume.Get(out muted); Console.WriteLine("volume " + v + (muted ? ", muted" : ""));
+      using (var a = new Apps()) {
+        long t = Clock.Ms; var r = new Reader(a.List(), 0); int n = r.U16(), icons = 0; long bytes = 0, listed = Clock.Ms - t; t = Clock.Ms; var all_ = new List<byte[]>();
+        for (int i = 0; i < n; i++) { var id = r.Str(); r.Str(); byte[] p = null; try { p = a.Icon(id); } catch (InvalidOperationException) { } if (p != null) { icons++; bytes += p.Length; all_.Add(p); } }
+        Console.WriteLine(n + " apps in " + listed + " ms, " + icons + " icons in " + (Clock.Ms - t) + " ms, " + bytes / Math.Max(1, icons) + " bytes each");
+        using (var sheet = new System.Drawing.Bitmap(16 * 100, (all_.Count + 15) / 16 * 100)) using (var g = System.Drawing.Graphics.FromImage(sheet)) {
+          g.Clear(System.Drawing.Color.FromArgb(30, 33, 39)); for (int i = 0; i < all_.Count; i++) using (var m = new MemoryStream(all_[i])) using (var b = System.Drawing.Image.FromStream(m)) g.DrawImage(b, i % 16 * 100 + 2, i / 16 * 100 + 2, 96, 96);
+          sheet.Save("out\\icons.png");
+        }
+      }
+      var w = new Reader(Windows_.List(), 0); int c = w.U16(), named = 0, pics = 0; for (int i = 0; i < c; i++) { uint id = w.U32(); w.U8(); w.Str(); if (w.Str() != "") named++; if (Windows_.Icon(id) != null) pics++; }
+      Console.WriteLine(c + " windows, " + named + " with their app's name, " + pics + " with an icon; locked: " + Windows_.Locked() + ", desktop " + Input.Desktop());
+      var l = new Reader(new Files((m, k) => { }, null).List(""), 0); Console.WriteLine(l.U16() + " places for files");
+      foreach (int mode in new[] { 1, 2 }) { int got = 0; long loud = 0; using (var s = new Sound(m => { got++; if (m[1] == 0) for (int i = 6; i + 1 < m.Length; i += 2) loud = Math.Max(loud, Math.Abs((int)BitConverter.ToInt16(m, i))); }, false)) { s.Set(mode); Thread.Sleep(1500); } Console.WriteLine("sound " + (mode == 1 ? "as it is" : "as AAC") + ": " + got + " packets in 1.5 s" + (mode == 1 ? ", loudest " + loud : "")); }
+      return 0;
     }
 
     static void Codes() {
@@ -208,6 +327,8 @@ namespace Reach {
     static int Serve(string codeFile, bool end) {
       var dir = Path.Combine(Path.GetTempPath(), "reach-serve-" + Guid.NewGuid().ToString("N"));
       var h = new Host(new Store(dir), 47801, IPAddress.Loopback); h.Synthetic = true;
+      var files = Path.Combine(dir, "files"); Directory.CreateDirectory(files); var some = new byte[3000000]; new Random(8).NextBytes(some); File.WriteAllBytes(Path.Combine(files, "some.bin"), some);
+      var desk = new Desk(h.ToPhone, files); h.Desk = desk;
       int buttons = 0, text = 0, came = 0; string last = null; bool ended = false; int endedAt = 0;
       h.Heard = m => { if (m[0] == Say.Button) buttons++; if (m[0] == Say.Text) text++; };
       File.WriteAllText(codeFile, h.StartPairing());
@@ -220,7 +341,7 @@ namespace Reach {
         if (end && came == 1 && buttons > 20 && !ended) { ended = true; endedAt = i; h.Disconnect(); last = null; }
         else if (was && last == null && (!end || i > endedAt + 48)) break;     // "end": stay a while, to see whether it comes back
       }
-      h.Dispose();
+      h.Dispose(); desk.Dispose();
       Console.WriteLine("heard " + buttons + " clicks, " + text + " texts");
       Directory.Delete(dir, true);
       if (end) Console.WriteLine("ended on the PC, came back " + (came - 1) + " times -- " + (ended && came == 1 ? "PASS" : "FAIL"));

@@ -17,7 +17,7 @@ final class Frames {
 
     /// One video packet. Gives the pictures that can be shown now, in order.
     func add(_ p: [UInt8], _ now: Int64) -> [Picture] {
-        guard p.count > 14 else { return [] }
+        guard p.count > 16 else { return [] }
         var r = Reader(p, at: 1)
         let f = r.u32(), i = r.u16(), n = r.u16(), key = r.u8() == 1, at = r.u32()
         guard n > 0, n <= 4000, i < n else { return [] }
@@ -28,7 +28,7 @@ final class Frames {
         let h = halves[f] ?? Half(n, key, at, now)
         halves[f] = h
         guard h.parts.count == n, h.parts[i] == nil else { return [] }
-        h.parts[i] = Array(p[14...]); h.have += 1; h.last = now
+        h.parts[i] = Array(p[16...]); h.have += 1; h.last = now
         return ready()
     }
 

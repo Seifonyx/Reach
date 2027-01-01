@@ -54,7 +54,7 @@ struct Greeting {
         s.mixKey(es)
         let a = s.seal(me.pub)
         s.mixKey(ss)
-        let b = s.seal(Writer().u8(1).u32(id).bytes)
+        let b = s.seal(Writer().u8(2).u32(id).bytes)
         return Greeting(packet: [Kind.hello] + e.pub + a + b, noise: s, mine: e, me: me)
     }
     func readWelcome(_ p: [UInt8]) -> (send: Gcm, receive: Gcm, id: UInt32, name: String)? {
@@ -65,7 +65,7 @@ struct Greeting {
         s.mixKey(ee); s.mixKey(se)
         guard let d = s.open(Array(p[65...])) else { return nil }
         var r = Reader(d); let ver = r.u8(), id = r.u32(), name = r.str()
-        guard !r.bad, ver == 1 else { return nil }
+        guard !r.bad, ver == 2 else { return nil }
         let k = s.split()
         return (Gcm(k[0]), Gcm(k[1]), id, name)
     }

@@ -15,13 +15,14 @@ namespace Reach {
     readonly bool synthetic;
     Thread thread;
     volatile bool running = true, needKey = true, playing = true, changed;
+    public volatile int Kind;          // 0 by itself, 1 sharp, 2 saves data
     volatile int bits, maxW = 1920, maxH = 1080, fps = 60;
     readonly Dictionary<uint, byte[][]> sent = new Dictionary<uint, byte[][]>();
     uint frame;
     public Action<Encoder.Done> Tap = null;     // tests
     public int Frames; public long EncodeMs, Bytes_;
 
-    public Video(Host host, Session s, bool synthetic) { this.host = host; Session = s; this.synthetic = synthetic; bits = s != null ? s.Pace.Bits : 10000000; }
+    public Video(Host host, Session s, bool synthetic) { this.host = host; Session = s; this.synthetic = synthetic; playing = s == null || s.Ver < 2; bits = s != null ? s.Pace.Bits : 10000000; }
 
     public void Start() { thread = new Thread(Run); thread.IsBackground = true; thread.Priority = ThreadPriority.AboveNormal; thread.Name = "screen"; thread.Start(); }
     public void Stop() { running = false; if (thread != Thread.CurrentThread) thread.Join(3000); }
@@ -31,7 +32,8 @@ namespace Reach {
     public void Want(int w, int h, int f, bool on) {
       w = Math.Max(320, Math.Min(3840, w)); h = Math.Max(240, Math.Min(2160, h)); f = Math.Max(5, Math.Min(60, f));
       if (w != maxW || h != maxH || f != fps) { maxW = w; maxH = h; fps = f; changed = true; }
-      if (on && !playing) needKey = true;
+      if (on && !playing) { needKey = true; if (!synthetic) { Input.Follow(); Input.WakeScreen(); } }
+      if (on != playing) Log.Write(on ? "the phone looks at the screen" : "the phone doesn't look at the screen now");
       playing = on;
     }
 
@@ -44,18 +46,21 @@ namespace Reach {
 
     void Run() {
       string told = null;
-      Api.SetThreadExecutionState(0x80000003);        // neither the PC nor its screen falls asleep meanwhile
       while (running) {
+        // The PC stays awake while a phone is connected, its screen only while the phone looks at it.
+        Api.SetThreadExecutionState(playing ? 0x80000003 : 0x80000001);
+        if (!playing) { Thread.Sleep(20); continue; }
         try {
+          if (!synthetic) Input.Follow();             // at the sign-in screen Windows shows another desktop
           changed = false; needKey = true;
-          if (bits < 1800000) small = true;
+          if (Kind == 2) small = true; else if (Kind == 1) small = false; else if (bits < 1500000) small = true;
           // A slow line gets a smaller picture, 30 a second: sharp and steady beats big and blurred.
-          int w = small ? Math.Min(maxW, 1280) : maxW, h = small ? Math.Min(maxH, 720) : maxH, f = small ? Math.Min(fps, 30) : fps;
+          int w = small ? Math.Min(maxW, 1280) : maxW, h = small ? Math.Min(maxH, 720) : maxH, f = Kind == 2 ? Math.Min(fps, 24) : small ? Math.Min(fps, 30) : fps; int kind = Kind;
           using (var p = new Pipe(synthetic, w, h, f, bits, Out)) {
             Say_(p.W, p.H, p.VideoW, p.VideoH, 0);
             Log.Write("picture: " + p.W + "x" + p.H + " as " + p.VideoW + "x" + p.VideoH + ", up to " + f + " a second");
             told = null;
-            Loop(p, f);
+            Loop(p, f, kind);
           }
         } catch (Exception e) {
           if (!running) break;
@@ -73,10 +78,11 @@ namespace Reach {
     static bool Secure() { var h = OpenInputDesktop(0, false, 1); if (h == IntPtr.Zero) return true; CloseDesktop(h); return false; }
 
     bool small;
-    void Loop(Pipe p, int fps) {
+    void Loop(Pipe p, int fps, int kind) {
+      long low = 0, high = 0, idle = 0;
       long next = 0, last = 0; bool dirty = true; int polish = 0; long at = Clock.Ms; int nowBits = bits;
       long second = Clock.Ms; int cx = int.MinValue, cy = 0; bool cv = false; uint cn = 0; long cursorAt = 0;
-      while (running && !changed) {
+      while (running && !changed && Kind == kind) {
         if (p.Broken) throw new LostScreen("the encoder stopped");
         bool waiting = dirty || polish > 0 || needKey;
         long seen;
@@ -89,10 +95,15 @@ namespace Reach {
             host.Send(Session, new Writer(In.Cursor).U32(++cn).U16(cx).U16(cy).U8(cv ? 1 : 0).U16(p.ShapeId).U32(frame).Done());
           }
         }
-        if (!playing) { Thread.Sleep(5); continue; }
+        if (!playing) { if (idle == 0) idle = now; if (now - idle > 1500) return; Thread.Sleep(5); continue; }
+        idle = 0;
         if (bits != nowBits) {
           nowBits = bits; p.SetBits(nowBits);
-          if (!small && nowBits < 1800000) { small = true; changed = true; } else if (small && nowBits > 4500000) { small = false; changed = true; }
+        }
+        // Each change of size costs a whole picture, so only a line that stays slow (or good) for a while changes it.
+        if (kind == 0) {
+          if (small || nowBits >= 1500000) low = 0; else if (low == 0) low = now; else if (now - low > 3000) { small = true; changed = true; }
+          if (!small || nowBits <= 3000000) high = 0; else if (high == 0) high = now; else if (now - high > 3000) { small = false; changed = true; }
         }
         // After something changed the same picture goes a few times more: the encoder uses them to make it sharp.
         bool again = !dirty && polish > 0 && now - last > 40;
@@ -121,24 +132,27 @@ namespace Reach {
       uint f = ++frame;
       for (int i = 0; i < n; i++) {
         int at = i * Part, len = Math.Min(Part, d.Data.Length - at);
-        parts[i] = new Writer(In.Video).U32(f).U16(i).U16(n).U8(d.Key ? 1 : 0).U32((uint)d.At).Raw(Bytes.Slice(d.Data, at, len)).Done();
+        parts[i] = new Writer(In.Video).U32(f).U16(i).U16(n).U8(d.Key ? 1 : 0).U32((uint)d.At).Raw(new byte[Session.Ver > 1 ? 2 : 0]).Raw(Bytes.Slice(d.Data, at, len)).Done();
       }
       lock (sent) { sent[f] = parts; sent.Remove(f - 90); }
       long from = Clock.Ms;
       for (int i = 0; i < n; i++) {
-        host.Send(Session, parts[i]);
+        Stamp(parts[i]); host.Send(Session, parts[i]);
         // A big picture at once would overflow the Wi-Fi's queue, and away from home the router's.
         if (!Session.Far) { if (i % 40 == 39) Thread.Sleep(1); }
         else if (i % 8 == 7 && n > 16) { long due = from + (i + 1L) * Part * 8000 / (3L * bits), now = Clock.Ms; if (due > now) Thread.Sleep((int)Math.Min(50, due - now)); }
       }
     }
 
+    // When it really went out: what waits here on purpose isn't the line's fault.
+    void Stamp(byte[] p) { if (Session.Ver < 2) return; long t = Clock.Ms; p[14] = (byte)(t >> 8); p[15] = (byte)t; }
+
     // The phone misses some parts of a picture.
     public void Again(Reader r) {
       uint f = r.U32(); int n = r.U8();
       byte[][] p;
       lock (sent) if (!sent.TryGetValue(f, out p)) { needKey = true; return; }
-      for (int i = 0; i < n && !r.Bad; i++) { int x = r.U16(); if (!r.Bad && x < p.Length) host.Send(Session, p[x]); }
+      for (int i = 0; i < n && !r.Bad; i++) { int x = r.U16(); if (!r.Bad && x < p.Length) { Stamp(p[x]); host.Send(Session, p[x]); } }
     }
   }
 

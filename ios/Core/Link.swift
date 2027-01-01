@@ -29,6 +29,12 @@ final class Link {
     var onPcEnded: () -> Void = {}
     var onAddress: (UInt32) -> Void = { _ in }
     var onTrouble: (Away.End) -> Void = { _ in }
+    var onStatus: (PCStatus) -> Void = { _ in }
+    var onSound: ([UInt8]) -> Void = { _ in }
+    /// u8 kind (0 text, 1 PNG), data
+    var onClip: (Int, [UInt8]) -> Void = { _, _ in }
+    /// Pieces of files, and how a sent file ended.
+    var onFile: (UInt8, [UInt8]) -> Void = { _, _ in }
 
     private let lock = NSLock()
     private let me: KeyPair
@@ -42,13 +48,16 @@ final class Link {
     /// How the PC was reached, for its log.
     private(set) var way = ""
     private(set) var far = false
-    private var sure = Reliable(), seen = Replay(), frames = Frames()
+    private var sure = Reliable(), bulk = Reliable(bulk: true), least = Int.max, seen = Replay(), frames = Frames()
     private var heard: Int64 = 0, state = LinkState.off, cursorNumber: UInt32 = 0
     private var pointerNumber: UInt32 = 0, totalX = 0, totalY = 0
     private var queue = Queue()
     private(set) var rtt = -1
     private var clockOffset: Int64 = 0, clockRtt = Int64.max, clockAt: Int64 = 0
-    private var want: (w: Int, h: Int, fps: Int, on: Bool) = (1920, 1080, 60, true)
+    private var want: (w: Int, h: Int, fps: Int, on: Bool, quality: Int) = (1920, 1080, 60, false, 0)
+    private var wishes: (sound: Bool, share: Bool) = (false, false)
+    private var asked: [UInt16: (until: Int64, done: (Answer) -> Void)] = [:], askNumber: UInt16 = 0
+    struct Answer { let ok: Bool, body: [UInt8], why: String }
     private(set) var counters = (lostPercent: 0, queue: 0)
 
     init(pc: PC, me: KeyPair, port: UInt16 = Link.port) { self.pc = pc; self.me = me; self.port = port }
@@ -87,10 +96,27 @@ final class Link {
     func key(_ vk: Int, down: Bool) { say(Writer(Say.key).u16(vk).u8(down ? 1 : 0).bytes) }
     func text(_ s: String) { say([Say.text] + Array(s.utf8)) }
     func stats(_ s: String) { say([Say.stats] + Array(s.utf8)) }
-    func want(width: Int, height: Int, fps: Int, playing: Bool) {
-        lock.lock(); want = (width, height, fps, playing); lock.unlock()
-        say(Writer(Say.want).u16(width).u16(height).u8(fps).u8(playing ? 1 : 0).bytes)
+    /// quality: 0 by itself, 1 sharp, 2 saves data
+    func want(width: Int = 1920, height: Int = 1080, fps: Int = 60, playing: Bool, quality: Int) {
+        lock.lock(); want = (width, height, fps, playing, quality); if !playing { frames.startOver() }; let m = wanted; lock.unlock()
+        say(m)
     }
+    private var wanted: [UInt8] { Writer(Say.want).u16(want.w).u16(want.h).u8(want.fps).u8(want.on ? 1 : 0).u8(want.quality).bytes }
+    /// Whether the PC's sound comes along, and whether what is copied there comes here.
+    func wish(sound: Bool, share: Bool) { lock.lock(); wishes = (sound, share); let m = wished; lock.unlock(); say(m) }
+    private var wished: [UInt8] { Writer(Say.wish).u8((wishes.sound ? 1 : 0) | (wishes.share ? 2 : 0) | (far ? 4 : 0)).bytes }
+
+    /// The answer comes on the link's thread, once, and also when there is none.
+    func ask(_ what: Ask, _ body: [UInt8] = [], seconds: Int64 = 12, _ done: @escaping (Answer) -> Void = { _ in }) {
+        lock.lock()
+        guard tx != nil else { lock.unlock(); done(Answer(ok: false, body: [], why: "Not connected to the PC")); return }
+        askNumber &+= 1; asked[askNumber] = (Now.ms + seconds * 1000, done)
+        sure.post(Writer(Say.ask).u16(Int(askNumber)).u8(Int(what.rawValue)).raw(body).bytes, Now.ms)
+        lock.unlock()
+    }
+    /// For what is large. False when nobody is there.
+    @discardableResult func large(_ m: [UInt8]) -> Bool { lock.lock(); defer { lock.unlock() }; guard tx != nil else { return false }; bulk.post(m, Now.ms); return true }
+    var largeWaiting: Int { lock.lock(); defer { lock.unlock() }; return bulk.messages }
     func pictureBroken() { lock.lock(); frames.startOver(); lock.unlock(); say([Say.needKey]) }
 
     /// How old a picture is now, in ms since the PC drew it. nil until the clocks are compared.
@@ -113,7 +139,8 @@ final class Link {
             lock.lock(); fd = s; lock.unlock()
             let met = connect()
             if met { talk() }
-            lock.lock(); tx = nil; rx = nil; let last = fd; fd = -1; lock.unlock()
+            lock.lock(); tx = nil; rx = nil; let last = fd; fd = -1; let open = asked; asked = [:]; lock.unlock()
+            for q in open.values { q.done(Answer(ok: false, body: [], why: "The connection was lost")) }
             close(last)
             if met, isRunning { set(.interrupted) }      // never there yet: still looking
         }
@@ -147,10 +174,11 @@ final class Link {
         lock.lock()
         if found.fd != fd { close(fd); fd = found.fd; UDP.prepare(fd) }
         tx = found.answer.send; rx = found.answer.receive; peerId = found.answer.id; myId = id; peer = found.from
-        number_ = 0; sure = Reliable(); seen = Replay(); frames = Frames(); heard = Now.ms; cursorNumber = 0; pointerNumber = 0; totalX = 0; totalY = 0
+        number_ = 0; sure = Reliable(); bulk = Reliable(bulk: true); least = .max; seen = Replay(); frames = Frames(); heard = Now.ms; cursorNumber = 0; pointerNumber = 0; totalX = 0; totalY = 0
         clockRtt = .max; rtt = -1; queue = Queue()
         sure.send = { [unowned self] in seal($0) }
-        sure.post(Writer(Say.want).u16(want.w).u16(want.h).u8(want.fps).u8(want.on ? 1 : 0).bytes, Now.ms)
+        bulk.send = sure.send
+        sure.post(wanted, Now.ms); sure.post(wished, Now.ms)
         lock.unlock()
         if !far, peer.ip != pc.address { pc.address = peer.ip; onAddress(peer.ip) }
         set(.connected)
@@ -175,7 +203,8 @@ final class Link {
             if now - tick >= 5 {
                 tick = now
                 lock.lock()
-                sure.tick(now)
+                sure.tick(now); bulk.tick(now)
+                let late = asked.filter { $0.value.until < now }; for k in late.keys { asked[k] = nil }
                 let m = frames.missing(now)
                 for p in m.packets { seal(p) }
                 if m.needKey { sure.post([Say.needKey], now) }
@@ -188,6 +217,7 @@ final class Link {
                 }
                 let quiet = now - heard
                 lock.unlock()
+                for q in late.values { q.done(Answer(ok: false, body: [], why: "The PC didn't answer")) }
                 if quiet > (far ? 5000 : 3000) { return }          // gone: the PC asleep, the Wi-Fi changed, or iOS paused the app
             }
         }
@@ -210,21 +240,24 @@ final class Link {
         case Inside.pong:
             let sent = r.u32(), pcTime = r.u32(), trip = Int64(Int32(bitPattern: UInt32(truncatingIfNeeded: now) &- sent))
             if !r.bad, trip >= 0, trip < 5000 {
-                rtt = rtt < 0 ? Int(trip) : (rtt * 7 + Int(trip)) / 8; sure.rtt = rtt; frames.rtt = rtt
+                rtt = rtt < 0 ? Int(trip) : (rtt * 7 + Int(trip)) / 8; sure.rtt = rtt; frames.rtt = rtt; least = min(least, Int(trip)); bulk.rtt = rtt; bulk.least = least
                 // The quickest answer tells the PC's clock best. Once a minute it starts over: clocks drift.
                 if trip <= clockRtt || now - clockAt > 60_000 { clockRtt = trip; clockAt = now; clockOffset = Int64(pcTime) + trip / 2 - now }
             }
         case Inside.part: messages = sure.part(d)
         case Inside.partAck: sure.acked(d, now)
+        case Inside.bulk: messages = bulk.part(d)
+        case Inside.bulkAck: bulk.acked(d, now)
         case Inside.video:
             pictures = frames.add(d, now)
-            if d.count > 14, d[5] == 0, d[6] == 0 { var t = Reader(d, at: 10); queue.add(Int64(t.u32()), now) }
+            if d.count > 16, d[5] == 0, d[6] == 0 { queue.add(UInt16(d[14]) << 8 | UInt16(d[15]), now) }
         case Inside.cursor:
             let c = r.u32(), x = r.u16(), y = r.u16(), on = r.u8() == 1, shape = r.u16(), latest = r.u32()
             if !r.bad, Int32(bitPattern: c &- cursorNumber) > 0 { cursorNumber = c; cursor = CursorPlace(x: x, y: y, on: on, shape: shape); if latest > 0 { frames.heard(latest: latest) } }
         default: break
         }
         lock.unlock()
+        if kind == Inside.sound { onSound(d) }
         for p in pictures { onPicture(p) }
         if let cursor { onCursor(cursor) }
         for m in messages { message(m) }
@@ -239,6 +272,13 @@ final class Link {
         case Say.shape:
             let id = r.u16(), w = r.u16(), h = r.u16(), x = r.u16(), y = r.u16(), px = r.rest()
             if !r.bad, w > 0, h > 0, w <= 256, h <= 256, px.count == w * h * 4 { onShape(Shape(id: id, width: w, height: h, hotX: x, hotY: y, bgra: px)) }
+        case Say.answer:
+            let id = UInt16(r.u16()), status = r.u8()
+            lock.lock(); let q = asked.removeValue(forKey: id); lock.unlock()
+            q?.done(status == 0 ? Answer(ok: true, body: r.rest(), why: "") : Answer(ok: false, body: [], why: r.str()))
+        case Say.status: if let s = PCStatus(r.rest()) { onStatus(s) }
+        case Say.pcClip: let k = r.u8(), d = r.rest(); if !r.bad, !d.isEmpty { onClip(k, d) }
+        case Say.chunk, Say.done: onFile(m[0], Array(m[1...]))
         case Say.pcBye:
             lock.lock(); running = false; lock.unlock()
             onPcEnded()
@@ -248,9 +288,11 @@ final class Link {
 
     /// How long pictures wait on the way, more than the quickest ones of the last 10 seconds.
     struct Queue {
-        private var base: [(at: Int64, least: Int64)] = [], sum: Int64 = 0, count: Int64 = 0
-        mutating func add(_ sent: Int64, _ now: Int64) {
-            let d = Int64(Int32(truncatingIfNeeded: now - sent))
+        private var base: [(at: Int64, least: Int64)] = [], sum: Int64 = 0, count: Int64 = 0, first: UInt16?
+        /// sent: the PC's clock when the packet went out, its last 16 bits. Only differences count.
+        mutating func add(_ sent: UInt16, _ now: Int64) {
+            let way = UInt16(truncatingIfNeeded: now) &- sent; if first == nil { first = way }
+            let d = Int64(Int16(bitPattern: way &- first!))
             if let l = base.last, now - l.at < 1000 { base[base.count - 1].least = min(l.least, d) } else { base.append((now, d)); if base.count > 10 { base.removeFirst() } }
             sum += d - (base.map(\.least).min() ?? d); count += 1
         }

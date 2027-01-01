@@ -6,28 +6,39 @@ struct DeskView: View {
     @ObservedObject var model: Model
     @State private var keyboard = false
     @State private var numbers = false
-    @State private var menu = true
+    @State private var bar = true
+    @State private var panel = false
+    @State private var windows = false
     var body: some View {
-        ZStack {
-            Desk(model: model, keyboard: $keyboard).ignoresSafeArea()
-            if model.state != .connected { waiting } else if model.screen.locked { locked }
-            VStack { Spacer(); HStack { Spacer(); controls } }
-                .padding(.trailing, 10).padding(.bottom, keyboard ? 62 : 10)
-            if numbers, !model.numbers.isEmpty {
-                VStack { HStack { Text(model.numbers).font(.caption.monospacedDigit()).padding(10).background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 10)); Spacer() }; Spacer() }
-                    .padding(10).allowsHitTesting(false)
+        GeometryReader { g in
+            ZStack {
+                Desk(model: model, keyboard: $keyboard).ignoresSafeArea()
+                if model.state != .connected { waiting } else if model.screen.locked { locked }
+                if panel { Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { close() }.accessibilityHidden(true) }
+                VStack(alignment: .trailing, spacing: 10) {
+                    Spacer(minLength: 0)
+                    if panel { ScrollView { tools }.scrollBounceBehavior(.basedOnSize).frame(maxWidth: 380).frame(maxHeight: min(448, g.size.height - 74)).fixedSize(horizontal: false, vertical: g.size.height > 540)
+                        .background(Look.raised, in: RoundedRectangle(cornerRadius: 22)).overlay(RoundedRectangle(cornerRadius: 22).stroke(Look.line)).transition(.scale(scale: 0.94, anchor: .bottomTrailing).combined(with: .opacity)) }
+                    controls
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 10).padding(.bottom, keyboard ? 62 : 10)
+                if numbers, !model.numbers.isEmpty {
+                    VStack { HStack { Text(model.numbers).font(.caption.monospacedDigit()).padding(10).background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 10)); Spacer() }; Spacer() }
+                        .padding(10).allowsHitTesting(false)
+                }
             }
         }
         .statusBarHidden().persistentSystemOverlays(.hidden)
+        .sheet(isPresented: $windows) { NavigationStack { WindowsView(model: model) { windows = false }.toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { windows = false } } } }.tint(Look.accent).preferredColorScheme(.dark) }
     }
+    private func close() { withAnimation(.snappy(duration: 0.2)) { panel = false } }
 
     private var waiting: some View {
         VStack(spacing: 16) {
             ProgressView().controlSize(.large).tint(.white)
             Text(model.state == .interrupted ? "Connection lost. Trying again" : "Looking for \(model.pc?.name ?? "your PC")").font(.headline)
-            Text(model.trouble ?? "At home or away, Reach has to be open on the PC.").font(.subheadline).foregroundStyle(Look.quiet)
-                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 340)
-            Button("Stop") { model.close() }.buttonStyle(.bordered).tint(.white).padding(.top, 4).accessibilityIdentifier("stop")
+            if let t = model.trouble { Text(t).font(.subheadline).foregroundStyle(Look.quiet).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 340) }
+            Button("Back") { model.closeScreen() }.buttonStyle(.bordered).tint(.white).padding(.top, 4).accessibilityIdentifier("stop")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.72)).ignoresSafeArea()
     }
@@ -35,20 +46,20 @@ struct DeskView: View {
         VStack(spacing: 8) {
             Image(systemName: "lock.fill").font(.title)
             Text("The PC is at its sign-in screen").font(.headline)
-            Text("Windows shows that one only on the PC itself. Reach goes on once someone has signed in.").font(.subheadline).foregroundStyle(Look.quiet).multilineTextAlignment(.center)
+            Text("Windows shows that one only on the PC itself. To see it here, open Reach on the PC once and choose Set up.").font(.subheadline).foregroundStyle(Look.quiet).multilineTextAlignment(.center)
         }
         .padding(24).frame(maxWidth: 360).background(Look.raised, in: RoundedRectangle(cornerRadius: 20)).padding(20)
     }
 
     private var controls: some View {
         HStack(spacing: 2) {
-            if menu {
-                tool("xmark", "Disconnect", on: false) { model.close() }
-                tool("speedometer", "Show speed", on: numbers) { numbers.toggle() }
-                tool(model.trackpad ? "rectangle.and.hand.point.up.left.filled" : "hand.tap.fill", model.trackpad ? "Use touch" : "Use trackpad", on: false) { model.trackpad.toggle() }
-                tool("keyboard", "Keyboard", on: keyboard) { keyboard.toggle() }
+            if bar {
+                tool("house.fill", "Back to Reach", on: false) { keyboard = false; model.closeScreen() }
+                tool(model.trackpad ? "rectangle.and.hand.point.up.left.filled" : "hand.tap.fill", model.trackpad ? "Use touch" : "Use trackpad", on: false) { model.trackpad.toggle(); model.say(model.trackpad ? "Trackpad: slide to move the pointer" : "Touch: tap where you want to click") }
+                tool("keyboard", "Keyboard", on: keyboard) { keyboard.toggle(); if keyboard { close() } }
+                tool("ellipsis", "More", on: panel) { keyboard = false; withAnimation(.snappy(duration: 0.2)) { panel.toggle() } }
             }
-            tool(menu ? "chevron.right" : "slider.horizontal.3", menu ? "Hide controls" : "Show controls", on: false) { withAnimation(.snappy(duration: 0.2)) { menu.toggle() } }
+            tool(bar ? "chevron.right" : "slider.horizontal.3", bar ? "Hide controls" : "Show controls", on: false) { close(); withAnimation(.snappy(duration: 0.2)) { bar.toggle() } }
         }
         .padding(4).background(Look.raised.opacity(0.94), in: Capsule()).overlay(Capsule().stroke(Look.line))
     }
@@ -57,6 +68,33 @@ struct DeskView: View {
             Image(systemName: icon).font(.system(size: 17, weight: .medium)).frame(width: 44, height: 44)
                 .foregroundStyle(on ? Color.black : .white).background(on ? Look.accent : .clear, in: Circle())
         }.accessibilityLabel(name).accessibilityIdentifier(name)
+    }
+
+    /// Keys pressed together, as Windows numbers them: 17 Ctrl, 16 Shift, 18 Alt, 91 Win.
+    private static let shortcuts: [(String, String, [Int])] = [("Copy", "doc.on.doc", [17, 67]), ("Paste", "clipboard", [17, 86]), ("Undo", "arrow.uturn.backward", [17, 90]), ("Select all", "selection.pin.in.out", [17, 65]),
+        ("Start", "square.grid.2x2.fill", [91]), ("Desktop", "menubar.dock.rectangle", [91, 68]), ("Close window", "xmark.square", [18, 115]), ("Tasks", "gauge.with.needle", [17, 16, 27])]
+    private var tools: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+                ForEach(Self.shortcuts, id: \.0) { s in
+                    Button { model.press(s.2); if s.2.contains(91) || s.2.contains(115) { close() } } label: {
+                        VStack(spacing: 6) { Image(systemName: s.1).font(.system(size: 17)).frame(height: 20); Text(s.0).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75) }
+                            .foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 58).background(Look.key, in: RoundedRectangle(cornerRadius: 12))
+                    }.buttonStyle(Press()).accessibilityIdentifier("do \(s.0)")
+                }
+            }
+            VStack(spacing: 0) {
+                line("macwindow.on.rectangle", "Switch window") { close(); model.loadWindows(); windows = true }
+                Divider().overlay(Look.line)
+                line("iphone.and.arrow.forward", "Paste from this iPhone") { close(); model.sendClip(andPaste: true) }
+            }
+            Picker("Quality", selection: $model.quality) { Text("Automatic").tag(0); Text("Sharp").tag(1); Text("Data saver").tag(2) }.pickerStyle(.segmented)
+            Toggle("Play the PC's sound", isOn: $model.sound).tint(Look.accent)
+            Toggle("Show speed", isOn: $numbers).tint(Look.accent)
+        }.font(.subheadline).padding(16)
+    }
+    private func line(_ icon: String, _ name: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) { HStack(spacing: 12) { Image(systemName: icon).foregroundStyle(Look.accent).frame(width: 24); Text(name); Spacer() }.foregroundStyle(.white).frame(height: 44).contentShape(Rectangle()) }.buttonStyle(Press()).accessibilityIdentifier(name)
     }
 }
 
@@ -118,6 +156,7 @@ final class DeskController: UIViewController {
 
     func update(keyboard: Bool) {
         hands.mode = model.trackpad ? .trackpad : .touch
+        hands.speedUp = model.pointerSpeed; hands.wheelUp = model.wheelSpeed * (model.wheelTurned ? -1 : 1)
         view_.picture(Double(model.screen.width), Double(model.screen.height))
         if keyboard != surface.isFirstResponder { if keyboard { surface.becomeFirstResponder() } else { surface.resignFirstResponder() } }
         draw()
