@@ -54,7 +54,7 @@ for games but has no files. Both need a prebuilt Windows program with a service.
   on a machine elsewhere connects to it. `coretest ears` tries the message services.
 - The app: push, and `.github/workflows/ios.yml` builds the unsigned .ipa and runs it on a simulator (`-demo` plays `sample.h264`, a made picture
   from the PC's encoder). `gh run download` gives `Reach.ipa`, `results.txt` and the screenshots.
-- `ci/icon.ps1` draws the icon. `pc\shortcut.ps1` puts Reach into the Start menu (run it in the owner's terminal, not in a Claude session's shell).
+- `ci/icon.ps1` draws the icon. `pc\shortcut.ps1` puts Reach into the Start menu, with `-Startup` also at sign-in (the owner said yes on 1 January 2027; run it in the owner's terminal, not in a Claude session's shell).
 - `pc\tests\window-test.ps1` (30 s) closes and opens Reach like a person does. On 1 January 2027 its window sat at -32000,-32000, so it looked as if it
   didn't open. What moved it isn't known; opening brings it back and logs `the window was off the screen`.
 
