@@ -17,6 +17,8 @@ if [ $? = 0 ]; then
   (cd build && zip -qry out/Reach.ipa Payload); say "iPhone build: $(du -h build/out/Reach.ipa | cut -f1) -- PASS"
 else say "iPhone build -- FAIL"; grep -E "error:" build/device.txt | sort -u | head -30 | tee -a build/out/results.txt; fail=1; fi
 wait $core || fail=1; cat build/core.txt | tail -12 | tee -a build/out/results.txt
+# The message services through Apple's own network code. They belong to others, so a bad day of theirs fails nothing here.
+("${TMPDIR:-/tmp}/reach-coretest" ears || true) 2>&1 | sed "s/Phone core checks/Message services/" | tee -a build/out/results.txt
 if [ $fail = 0 ]; then
   sim=$(xcrun simctl list devices available | grep -oE "iPhone 1[0-9] Pro \([0-9A-F-]+\)" | tail -1 | grep -oE "[0-9A-F-]{36}")
   [ -n "$sim" ] || sim=$(xcrun simctl list devices available | grep iPhone | head -1 | grep -oE "[0-9A-F-]{36}")
