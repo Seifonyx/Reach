@@ -24,7 +24,7 @@ namespace Reach {
       if (a.Length > 1 && a[0] == "sample") return Bench(false, a[1], 2500);
       if (a.Length > 0 && a[0] == "input") return Pointer();
       if (a.Length > 1 && a[0] == "serve") return Serve(a[1], a.Length > 2);
-      Crypto(); Wires(); Reliables(); Paces(); Codes(); Stores(); Shakes(); Cursors();
+      Crypto(); Wires(); Reliables(); Paces(); Codes(); Stores(); Shakes(); Cursors(); Meets();
       Console.WriteLine("PC checks: " + right + " of " + all + " right -- " + (right == all ? "PASS" : "FAIL"));
       return right == all ? 0 : 1;
     }
@@ -83,12 +83,12 @@ namespace Reach {
 
     static void Paces() {
       var p = new Pace(); int was = p.Bits;
-      Check("loss slows down", p.Report(10, 0, 0) && p.Bits == was * 8 / 10);
-      Check("once at a time", !p.Report(10, 0, 100));
-      Check("it waits before speeding up", !p.Report(0, 0, 1000));
-      for (long t = 2000; t < 60000; t += 250) p.Report(0, 0, t);
+      Check("loss slows down", p.Report(10, 0, 0, 99000000) && p.Bits == was * 8 / 10);
+      Check("once at a time", !p.Report(10, 0, 100, 99000000));
+      Check("it waits before speeding up", !p.Report(0, 0, 1000, 99000000));
+      for (long t = 2000; t < 60000; t += 250) p.Report(0, 0, t, 99000000);
       Check("good air goes to the most", p.Bits == Pace.Max);
-      for (long t = 60000; t < 90000; t += 250) p.Report(30, 300, t);
+      for (long t = 60000; t < 90000; t += 250) p.Report(30, 300, t, 99000000);
       Check("never below the least", p.Bits == Pace.Min);
     }
 
@@ -136,6 +136,25 @@ namespace Reach {
       var pair = Bytes.Join(new[] { Kind.Pair }, e.Public, n.Seal(phone.Public));
       Check("a wrong code gets silence", Answer.Pair(Code.Secret("AAAB"), pair, d => d) == null);
       Check("the right code pairs", Answer.Pair(Code.Secret("aaaa"), pair, d => Crypt.Same(d, phone.Public) ? d : null) != null);
+    }
+
+    static void Meets() {
+      Key pc = Key.Make(), phone = Key.Make();
+      Place a = new Place(pc.Agree(phone.Public)), b = new Place(phone.Agree(pc.Public)), other = new Place(pc.Agree(Key.Make().Public));
+      Check("both know the place", a.Call == b.Call && a.Reply == b.Reply && a.Call != a.Reply && a.Call != other.Call && a.Call.Length == 37);
+      var c = new Card(); c.Type = 1; c.Time = 5; c.Call = 77; c.Hard = true; c.At.Add(new IPEndPoint(IPAddress.Parse("10.1.2.3"), 47800));
+      var d = Card.Read(b.Open(a.Seal(c.Write())));
+      Check("the card arrives", d != null && d.Type == 1 && d.Call == 77 && d.Hard && d.At.Count == 1 && d.At[0].Equals(c.At[0]));
+      Check("nobody else reads it", other.Open(a.Seal(c.Write())) == null && a.Open("nonsense") == null && a.Open("") == null);
+      var e0 = Card.Read(new Place(new byte[32]).Open("BwcHBwcHBwcHBwcHBwcHB8G2pxlbrmSX8KaWsC2fqsVkPxTz3ChIPBXNhHb7hK+Xsg=="));
+      Check("reads a card made elsewhere", e0 != null && e0.Type == 2 && e0.Call == 77 && e0.Hard && e0.At.Count == 1 && e0.At[0].ToString() == "10.1.2.3:47800");
+      // RFC 5769, 2.2
+      var s = Un("0101003c2112a442b7e7a701bc34d686fa87dfae8022000b7465737420766563746f7220002000080001a147e112a643");
+      var e = Stun.Is(s, s.Length) ? Stun.Read(s, s.Length) : null;
+      Check("the book's answer is read", e != null && e.ToString() == "192.0.2.1:32853");
+      // The phone's test has the same line: both must land at the same place and read the same seal.
+      Check("the phone's place", new Place(new byte[32]).Call == "reacha739bfe2673d571bc1e73ea850717131");
+      var p = new Pace(); int top = p.Bits; p.Report(0, 0, 61000, 1000); Check("a still screen proves nothing", p.Bits == top);
     }
 
     static void Cursors() {
@@ -188,7 +207,7 @@ namespace Reach {
     static int Serve(string codeFile, bool end) {
       var dir = Path.Combine(Path.GetTempPath(), "reach-serve-" + Guid.NewGuid().ToString("N"));
       var h = new Host(new Store(dir), 47801, IPAddress.Loopback); h.Synthetic = true;
-      int buttons = 0, text = 0, came = 0; string last = null; bool ended = false;
+      int buttons = 0, text = 0, came = 0; string last = null; bool ended = false; int endedAt = 0;
       h.Heard = m => { if (m[0] == Say.Button) buttons++; if (m[0] == Say.Text) text++; };
       File.WriteAllText(codeFile, h.StartPairing());
       bool was = false;
@@ -197,8 +216,8 @@ namespace Reach {
         if (h.Connected != null && last == null) { came++; }
         last = h.Connected;
         if (last != null) was = true;
-        if (end && came == 1 && buttons > 20 && !ended) { ended = true; h.Disconnect(); last = null; }
-        else if (was && i > 20) break;
+        if (end && came == 1 && buttons > 20 && !ended) { ended = true; endedAt = i; h.Disconnect(); last = null; }
+        else if (was && last == null && (!end || i > endedAt + 48)) break;     // "end": stay a while, to see whether it comes back
       }
       h.Dispose();
       Console.WriteLine("heard " + buttons + " clicks, " + text + " texts");

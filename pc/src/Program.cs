@@ -15,12 +15,33 @@ using Forms = System.Windows.Forms;
 
 [assembly: AssemblyTitle("Reach")]
 [assembly: AssemblyProduct("Reach")]
-[assembly: AssemblyVersion("0.1.0")]
+[assembly: AssemblyVersion("0.2.0")]
 
 namespace Reach {
   static class Program {
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
+    // Tries the way from outside without this PC's screen or input: a made picture, a store of its own, 5 minutes at most.
+    // Reach.exe -trial <folder>: writes a made-up phone's key and this trial's own into <folder>\key.txt
+    static int Trial(string folder) {
+      Directory.CreateDirectory(folder);
+      Log.File = System.IO.Path.Combine(folder, "trial.log");
+      var store = new Store(folder); var file = System.IO.Path.Combine(folder, "key.txt");
+      if (!File.Exists(file)) {
+        var phone = Key.Make(); store.Add(phone.Public, "Trial");
+        File.WriteAllText(file, BitConverter.ToString(Bytes.Join(Bytes.Slice(phone.Save(), 64, 32), store.Me.Public)).Replace("-", "").ToLowerInvariant());
+      }
+      Host host; try { host = new Host(store, Host.Port); } catch (System.Net.Sockets.SocketException) { return 2; }     // Reach itself is running: only the key was made
+      using (host) {
+        host.Synthetic = true;
+        using (var meet = new Meet(host, store)) {
+          for (int i = 0; i < 300 && !File.Exists(System.IO.Path.Combine(folder, "stop")); i++) Thread.Sleep(1000);
+        }
+      }
+      return 0;
+    }
+
     [STAThread] static int Main(string[] args) {
+      if (args.Length == 2 && args[0] == "-trial") return Trial(args[1]);
       bool first;
       using (var one = new Mutex(true, "Local\\Reach.PC", out first))
       using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\Reach.PC.Show")) {
@@ -35,12 +56,15 @@ namespace Reach {
           MessageBox.Show("Reach can't start: " + e.Message, "Reach", MessageBoxButton.OK, MessageBoxImage.Error);
           return 1;
         }
+        var meet = new Meet(host, store);
+        int known = store.Devices.Count; host.Changed += () => { int n = store.Devices.Count; if (n != known) { known = n; meet.Renew(); } };
         var app = new Application(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        var ui = new Ui(app, store, host);
+        var ui = new Ui(app, store, host); ui.Meet = meet; meet.Changed = ui.Later; ui.Refresh();
         ThreadPool.RegisterWaitForSingleObject(show, (o, t) => app.Dispatcher.BeginInvoke(new Action(ui.Show)), null, -1, false);
         if (Array.IndexOf(args, "-quiet") < 0) ui.Show();
         app.Run();
         ui.Close();
+        meet.Dispose();
         host.Dispose();
         Log.Write("closed");
         return 0;
@@ -52,6 +76,7 @@ namespace Reach {
     readonly Application app; readonly Store store; readonly Host host;
     readonly Window win; readonly Forms.NotifyIcon tray; readonly Window note; readonly TextBlock noteText;
     bool leaving;
+    public Meet Meet;
     T Get<T>(string n) where T : class { return win.FindName(n) as T; }
     static Brush Paint(string c) { return (Brush)new BrushConverter().ConvertFromString(c); }
 
@@ -79,7 +104,7 @@ namespace Reach {
       tray.Visible = true;
 
       note = MakeNote(out noteText);
-      host.Changed += () => app.Dispatcher.BeginInvoke(new Action(Refresh));
+      host.Changed += Later;
       var t = new DispatcherTimer(); t.Interval = TimeSpan.FromSeconds(1); t.Tick += (s, e) => { if (win.IsVisible && shownCode) Refresh(); }; t.Start();
       Refresh();
     }
@@ -110,11 +135,12 @@ namespace Reach {
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, int f);
     public void Close() { tray.Visible = false; tray.Dispose(); }
 
-    void Refresh() {
+    public void Later() { app.Dispatcher.BeginInvoke(new Action(Refresh)); }
+    public void Refresh() {
       string who = host.Connected, code = host.PairingCode;
       var phones = store.Devices;
       Get<TextBlock>("State").Text = who != null ? who + " is connected" : phones.Count == 0 ? "No phone paired yet" : "Ready";
-      Get<TextBlock>("Detail").Text = who != null ? "It sees this screen and uses the mouse and keyboard." : phones.Count == 0 ? "Pair your iPhone once. After that it connects by itself." : "Waiting for your phone.";
+      Get<TextBlock>("Detail").Text = who != null ? "It sees this screen and uses the mouse and keyboard." : phones.Count == 0 ? "Pair your iPhone once. After that it connects by itself." : Meet != null && Meet.Listening ? "Your phone can connect from home and from anywhere else." : "Your phone can connect at home. From elsewhere it can't right now: this PC has no internet connection.";
       Get<Ellipse>("Dot").Fill = Paint(who != null ? "#7DB8FF" : phones.Count == 0 ? "#6B7280" : "#6FD08C");
       Get<Button>("End").Visibility = who != null ? Visibility.Visible : Visibility.Collapsed;
       Get<Border>("PairCard").Visibility = code != null ? Visibility.Visible : Visibility.Collapsed;

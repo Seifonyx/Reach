@@ -8,6 +8,7 @@ final class Model: ObservableObject {
     @Published var open = false
     @Published var state = LinkState.off
     @Published var ended: String?
+    @Published var trouble: String?
     @Published var pairing = false
     @Published var pairProblem: String?
     @Published var screen = ScreenInfo()
@@ -33,7 +34,7 @@ final class Model: ObservableObject {
 
     func connect() {
         guard let pc, let me = Kept.me(), link == nil else { return }
-        ended = nil; open = true; state = .looking; screen = ScreenInfo()
+        ended = nil; trouble = nil; open = true; state = .looking; screen = ScreenInfo()
         let l = Link(pc: pc, me: me)
         link = l
         player.start(l)
@@ -41,6 +42,14 @@ final class Model: ObservableObject {
         l.onScreen = { [weak self] s in DispatchQueue.main.async { if self?.link === l { self?.screen = s } } }
         l.onPcEnded = { [weak self] in DispatchQueue.main.async { if self?.link === l { self?.close("The PC ended the connection") } } }
         l.onAddress = { [weak self] a in DispatchQueue.main.async { guard let self, self.pc != nil else { return }; self.pc?.address = a; Kept.pc = self.pc } }
+        l.onTrouble = { [weak self] e in DispatchQueue.main.async {
+            guard let self, self.link === l else { return }
+            switch e {
+            case .noInternet: self.trouble = "This iPhone has no internet connection right now."
+            case .noAnswer: self.trouble = "The PC doesn't answer. It has to be on and online, with Reach open."
+            case .noWay: self.trouble = "The PC answers, but this network lets no direct connection through. Another Wi-Fi or mobile data may work."
+            }
+        } }
         l.onPicture = { [player] p in player.show(p) }
         l.onCursor = { [player] c in player.cursorMoved(c) }
         l.onShape = { [player] s in player.cursorShape(s) }
@@ -51,7 +60,7 @@ final class Model: ObservableObject {
     private func became(_ s: LinkState, _ l: Link) {
         guard link === l, s != .off else { return }
         state = s
-        if s == .connected { player.startOver() }
+        if s == .connected { trouble = nil; player.startOver(); l.stats("connected " + l.way) }
     }
     private func measure() {
         guard let link, state == .connected, let n = player.take(seconds: 5) else { return }

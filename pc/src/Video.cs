@@ -48,11 +48,14 @@ namespace Reach {
       while (running) {
         try {
           changed = false; needKey = true;
-          using (var p = new Pipe(synthetic, maxW, maxH, fps, bits, Out)) {
+          if (bits < 1800000) small = true;
+          // A slow line gets a smaller picture, 30 a second: sharp and steady beats big and blurred.
+          int w = small ? Math.Min(maxW, 1280) : maxW, h = small ? Math.Min(maxH, 720) : maxH, f = small ? Math.Min(fps, 30) : fps;
+          using (var p = new Pipe(synthetic, w, h, f, bits, Out)) {
             Say_(p.W, p.H, p.VideoW, p.VideoH, 0);
-            Log.Write("picture: " + p.W + "x" + p.H + " as " + p.VideoW + "x" + p.VideoH + ", up to " + fps + " a second");
+            Log.Write("picture: " + p.W + "x" + p.H + " as " + p.VideoW + "x" + p.VideoH + ", up to " + f + " a second");
             told = null;
-            Loop(p);
+            Loop(p, f);
           }
         } catch (Exception e) {
           if (!running) break;
@@ -69,7 +72,8 @@ namespace Reach {
     // The sign-in screen belongs to Windows alone: only a service can see it.
     static bool Secure() { var h = OpenInputDesktop(0, false, 1); if (h == IntPtr.Zero) return true; CloseDesktop(h); return false; }
 
-    void Loop(Pipe p) {
+    bool small;
+    void Loop(Pipe p, int fps) {
       long next = 0, last = 0; bool dirty = true; int polish = 0; long at = Clock.Ms; int nowBits = bits;
       long second = Clock.Ms; int cx = int.MinValue, cy = 0; bool cv = false; uint cn = 0; long cursorAt = 0;
       while (running && !changed) {
@@ -86,7 +90,10 @@ namespace Reach {
           }
         }
         if (!playing) { Thread.Sleep(5); continue; }
-        if (bits != nowBits) { nowBits = bits; p.SetBits(nowBits); }
+        if (bits != nowBits) {
+          nowBits = bits; p.SetBits(nowBits);
+          if (!small && nowBits < 1800000) { small = true; changed = true; } else if (small && nowBits > 4500000) { small = false; changed = true; }
+        }
         // After something changed the same picture goes a few times more: the encoder uses them to make it sharp.
         bool again = !dirty && polish > 0 && now - last > 40;
         if ((dirty || needKey || again) && now >= next && p.Ready) {
@@ -117,9 +124,12 @@ namespace Reach {
         parts[i] = new Writer(In.Video).U32(f).U16(i).U16(n).U8(d.Key ? 1 : 0).U32((uint)d.At).Raw(Bytes.Slice(d.Data, at, len)).Done();
       }
       lock (sent) { sent[f] = parts; sent.Remove(f - 90); }
+      long from = Clock.Ms;
       for (int i = 0; i < n; i++) {
         host.Send(Session, parts[i]);
-        if (i % 40 == 39) Thread.Sleep(1);       // a big picture at once would overflow the Wi-Fi's queue
+        // A big picture at once would overflow the Wi-Fi's queue, and away from home the router's.
+        if (!Session.Far) { if (i % 40 == 39) Thread.Sleep(1); }
+        else if (i % 8 == 7 && n > 16) { long due = from + (i + 1L) * Part * 8000 / (3L * bits), now = Clock.Ms; if (due > now) Thread.Sleep((int)Math.Min(50, due - now)); }
       }
     }
 

@@ -150,7 +150,50 @@ func ended(_ code: String, _ ip: String) {
     check("the phone hears that the PC ended it", told); check("and stays out for a while", !back); lock.unlock(); b.stop()
 }
 
+func meets() {
+    let p = Place([UInt8](repeating: 0, count: 32))
+    check("the meeting place, the same as the PC's", p.call == "reacha739bfe2673d571bc1e73ea850717131" && p.call != p.reply)
+    let c = Card(p.open("BwcHBwcHBwcHBwcHBwcHB8G2pxlbrmSX8KaWsC2fqsVkPxTz3ChIPBXNhHb7hK+Xsg=="))
+    check("reads a card made elsewhere", c?.type == 2 && c?.call == 77 && c?.hard == true && c?.at == [Door(ip: 0x0a010203, port: 47800)])
+    var d = Card(); d.time = 9; d.at = [Door(ip: 1, port: 2), Door(ip: 3, port: 4)]
+    check("and its own", Card(p.open(p.seal(d.bytes))) == d); check("nothing else", p.open("nonsense") == nil && Place([1]).open(p.seal(d.bytes)) == nil)
+    // RFC 5769, 2.2
+    let s = Stun.read(un("0101003c2112a442b7e7a701bc34d686fa87dfae8022000b7465737420766563746f7220002000080001a147e112a643"))
+    check("the book's answer is read", s?.door == Door(ip: 0xC0000201, port: 32853) && s?.id == un("b7e7a701bc34d686fa87dfae"))
+}
+/// The real message services, with a place of its own: how long until a message is heard.
+func ears() {
+    let p = Place(Crypt.random(32)), e = Ear(p.reply), began = Now.ms
+    while !e.settled, Now.ms - began < 8000 { usleep(20_000) }
+    print("listening at \(e.open) of \(Ear.services.count) services after \(Now.ms - began) ms"); let sent = Now.ms
+    e.post(p.reply, p.seal(Card().bytes)); var got = 0
+    while got < e.open, Now.ms - sent < 6000 { usleep(10_000); for t in e.take() where Card(p.open(t)) != nil { got += 1; print("heard after \(Now.ms - sent) ms") } }
+    check("a message is heard", got > 0); e.close()
+}
+/// From anywhere on the internet to a PC program started with -trial. Prints no addresses.
+func away(_ key: String, _ seconds: Int) {
+    let k = un(key); guard k.count == 96, let me = KeyPair(secret: Array(k[0..<32])) else { check("a key", false); return }
+    let lock = NSLock(); var got = 0, ages: [Int] = [], at: Int64 = 0, sizes = Set<Int>(), states: [LinkState] = []
+    let link = Link(pc: PC(key: Array(k[32...]), name: "", address: 0), me: me), began = Now.ms
+    link.onState = { s in lock.lock(); states.append(s); if s == .connected, at == 0 { at = Now.ms }; lock.unlock() }
+    link.onTrouble = { print("trouble: \($0)") }
+    link.onScreen = { s in lock.lock(); sizes.insert(s.videoHeight); lock.unlock() }
+    link.onPicture = { p in let a = link.age(p.at); lock.lock(); got += 1; if let a { ages.append(a) }; lock.unlock() }
+    link.start()
+    var last = 0
+    while Now.ms - began < 45_000, at == 0 || Now.ms - at < Int64(seconds) * 1000 {
+        usleep(1_000_000); lock.lock(); let n = got; lock.unlock()
+        if at > 0 { link.button(0, down: true, at: (1, 1)); link.button(0, down: false, at: (1, 1)); print("\(n - last) pictures, lost \(link.counters.lostPercent)%, waiting \(link.counters.queue) ms, there and back \(link.rtt) ms") }
+        last = n
+    }
+    link.stats(link.way); usleep(300_000)
+    lock.lock(); ages.sort()
+    check("opens from outside", at > 0); check("and stays", !states.contains(.interrupted)); check("pictures come", got > seconds * 10)
+    print("\(link.way). \(got) pictures, middle \(ages.isEmpty ? -1 : ages[ages.count / 2]) ms old, 95% \(ages.isEmpty ? -1 : ages[ages.count * 95 / 100]) ms, heights \(sizes.sorted())"); lock.unlock()
+    link.stop(); usleep(300_000)
+}
+
 let args = CommandLine.arguments
-if args.count > 3, args[1] == "ended" { ended(args[2], args[3]) } else if args.count > 4, args[1] == "live" { live(args[2], args[3], Int(args[4])!) } else { crypto(); wires(); reliable(); pictures(); hands(); viewports() }
+if args.count > 1, args[1] == "ears" { ears() } else if args.count > 3, args[1] == "away" { away(args[2], Int(args[3])!) } else if args.count > 3, args[1] == "ended" { ended(args[2], args[3]) } else if args.count > 4, args[1] == "live" { live(args[2], args[3], Int(args[4])!) } else { crypto(); wires(); reliable(); pictures(); hands(); viewports(); meets() }
 print("Phone core checks: \(right) of \(all) right -- \(right == all ? "PASS" : "FAIL")")
 exit(right == all ? 0 : 1)

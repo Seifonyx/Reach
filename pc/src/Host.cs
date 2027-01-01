@@ -23,7 +23,8 @@ namespace Reach {
     public readonly Replay Seen = new Replay();
     public Reliable Sure;
     public long Heard = Clock.Ms, Began = Clock.Ms;
-    public bool Live;
+    public bool Live, Far;
+    public long Reported = Clock.Ms, ReportedSent;
     public readonly Pace Pace = new Pace();
     public int Rtt = -1;
     long number;
@@ -89,12 +90,41 @@ namespace Reach {
         try { n = socket.ReceiveFrom(buf, ref from); } catch (SocketException) { if (running) Thread.Sleep(5); continue; } catch (ObjectDisposedException) { return; }
         if (n < 2) continue;
         try {
+          if (Stun.Is(buf, n)) { OnSeen(buf, n); continue; }
           if (buf[0] == Kind.Data) OnData(buf, n, from);
           else if (buf[0] == Kind.Hello) OnHello(Bytes.Slice(buf, 0, n), from);
           else if (buf[0] == Kind.Pair) OnPair(Bytes.Slice(buf, 0, n), from);
         } catch (Exception e) { Log.Write("packet: " + e.GetType().Name); }
       }
     }
+
+    // Which address and port the outside sees this socket under. True first: a different one for everybody.
+    readonly List<byte[]> asked = new List<byte[]>(); readonly List<IPEndPoint> seenAs = new List<IPEndPoint>();
+    void OnSeen(byte[] b, int n) {
+      var id = Bytes.Slice(b, 8, 12); var me = Stun.Read(b, n);
+      lock (asked) { int i = asked.FindIndex(x => Crypt.Same(x, id)); if (i < 0 || me == null) return; asked.RemoveAt(i); seenAs.Add(me); }
+    }
+    readonly object asking = new object();
+    public KeyValuePair<bool, List<IPEndPoint>> Outside() {
+      var all = new List<IPEndPoint>();
+      lock (asking) {
+        lock (asked) { asked.Clear(); seenAs.Clear(); }
+        for (int round = 0, n = 0; round < 3 && n < 2; round++) {
+          foreach (var x in Stun.Servers) try {
+            var p = x.Split(':');
+            foreach (var a in Dns.GetHostAddresses(p[0])) if (a.AddressFamily == AddressFamily.InterNetwork) {
+              var q = Stun.Ask(); lock (asked) asked.Add(Bytes.Slice(q, 8, 12));
+              Raw(q, new IPEndPoint(a, int.Parse(p[1]))); break;
+            }
+          } catch (SocketException) { }
+          for (int i = 0; i < 12 && n < 2; i++) { Thread.Sleep(50); lock (asked) n = seenAs.Count; }
+        }
+        lock (asked) foreach (var x in seenAs) if (!all.Contains(x)) all.Add(x);
+      }
+      return new KeyValuePair<bool, List<IPEndPoint>>(all.Count > 1, all);
+    }
+    long greeted;
+    public long Greeted { get { return Interlocked.Read(ref greeted); } }   // counts greetings of paired phones
 
     void Raw(byte[] p, EndPoint to) { try { socket.SendTo(p, to); } catch (SocketException) { } catch (ObjectDisposedException) { } }
 
@@ -147,6 +177,7 @@ namespace Reach {
         pending[s.MyId] = s;
         lastHello = p; lastWelcome = answer; lastHelloAt = now;
         Raw(answer, from);
+        Interlocked.Increment(ref greeted);
       }
     }
 
@@ -171,6 +202,8 @@ namespace Reach {
       if (old != null) End(old, "another connection took over");
       s.Sure = new Reliable(m => Send(s, m), m => Message(s, m));
       Log.Write("connected: " + Kind4(s.Where));
+      s.Far = Kind4(s.Where) != "over the home network";
+      if (s.Far) s.Pace.Bits = 2500000;       // a home line sends slowly: begin low, go up as it takes more
       Api.timeBeginPeriod(1);
       if (!Synthetic) Input.WakeScreen();
       video = new Video(this, s, Synthetic);
@@ -249,7 +282,8 @@ namespace Reach {
         case In.Pointer: if (!Synthetic) input.Move(r); break;
         case In.Report: {
           int lost = r.U8(), queue = r.U16();
-          if (!r.Bad && s.Pace.Report(lost, queue, now)) { var v = video; if (v != null) v.SetBits(s.Pace.Bits); }
+          long used = (s.Sent - s.ReportedSent) * 8000 / Math.Max(1, now - s.Reported); s.ReportedSent = s.Sent; s.Reported = now;
+          if (!r.Bad && s.Pace.Report(lost, queue, now, used)) { var v = video; if (v != null) v.SetBits(s.Pace.Bits); }
           break;
         }
       }

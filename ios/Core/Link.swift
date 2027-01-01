@@ -28,13 +28,18 @@ final class Link {
     var onScreen: (ScreenInfo) -> Void = { _ in }
     var onPcEnded: () -> Void = {}
     var onAddress: (UInt32) -> Void = { _ in }
+    var onTrouble: (Away.End) -> Void = { _ in }
 
     private let lock = NSLock()
     private let me: KeyPair
     private var pc: PC
     private var fd: Int32 = -1
     private var running = false
-    private var tx: Gcm?, rx: Gcm?, peerId: UInt32 = 0, myId: UInt32 = 0, number_: UInt64 = 0, peer: UInt32 = 0
+    private var tx: Gcm?, rx: Gcm?, peerId: UInt32 = 0, myId: UInt32 = 0, number_: UInt64 = 0, peer = Door(ip: 0, port: 0)
+    private var awayTries = 0, awayNext: Int64 = 0
+    /// How the PC was reached, for its log.
+    private(set) var way = ""
+    private(set) var far = false
     private var sure = Reliable(), seen = Replay(), frames = Frames()
     private var heard: Int64 = 0, state = LinkState.off, cursorNumber: UInt32 = 0
     private var pointerNumber: UInt32 = 0, totalX = 0, totalY = 0
@@ -104,10 +109,11 @@ final class Link {
             wait = 250
             guard let s = UDP.open() else { continue }
             lock.lock(); fd = s; lock.unlock()
-            if connect() { talk() }
-            lock.lock(); tx = nil; rx = nil; fd = -1; lock.unlock()
-            close(s)
-            if isRunning { set(.interrupted) }
+            let met = connect()
+            if met { talk() }
+            lock.lock(); tx = nil; rx = nil; let last = fd; fd = -1; lock.unlock()
+            close(last)
+            if met, isRunning { set(.interrupted) }      // never there yet: still looking
         }
         set(.off)
     }
@@ -119,16 +125,32 @@ final class Link {
         let id = Crypt.random(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
         guard let hello = Greeting.hello(pc: pc.key, me: me, id: id) else { return false }
         if state != .interrupted { set(.looking) }
-        let found = UDP.ask(fd, hello.packet, last: pc.address, port: port, for: 9000, while: { self.isRunning }) { hello.readWelcome($0) }
+        // Away from home: now and then only, the message services are free and not ours alone.
+        let began = Now.ms
+        var away: Away?
+        let place = began >= awayNext ? me.agree(pc.key).map { Place($0) } : nil
+        let found = UDP.ask(fd, hello.packet, last: pc.address, port: port, for: 9000, away: { [fd] in
+            guard let place else { return nil }
+            if away == nil { away = Away(fd, place, hello.packet) }
+            return away
+        }, while: { self.isRunning }) { hello.readWelcome($0) }
+        away?.close(keeping: found?.fd ?? -1)
+        if let away, found == nil {
+            awayTries += 1; awayNext = Now.ms + min(60_000, 2000 << Int64(min(awayTries, 5)))
+            if let e = away.end { onTrouble(e) }
+        }
         guard let found else { return false }
+        awayTries = 0; awayNext = 0; far = !UDP.home(found.from.ip)
+        way = (far ? "from outside" : "at home") + " after \(Now.ms - began) ms" + (away?.hard == true ? ", a new door for everybody" : "")
         lock.lock()
+        if found.fd != fd { close(fd); fd = found.fd; UDP.prepare(fd) }
         tx = found.answer.send; rx = found.answer.receive; peerId = found.answer.id; myId = id; peer = found.from
         number_ = 0; sure = Reliable(); seen = Replay(); frames = Frames(); heard = Now.ms; cursorNumber = 0; pointerNumber = 0; totalX = 0; totalY = 0
         clockRtt = .max; rtt = -1; queue = Queue()
         sure.send = { [unowned self] in seal($0) }
         sure.post(Writer(Say.want).u16(want.w).u16(want.h).u8(want.fps).u8(want.on ? 1 : 0).bytes, Now.ms)
         lock.unlock()
-        if peer != pc.address { pc.address = peer; onAddress(peer) }
+        if !far, peer.ip != pc.address { pc.address = peer.ip; onAddress(peer.ip) }
         set(.connected)
         return true
     }
@@ -138,7 +160,7 @@ final class Link {
         guard let tx, fd >= 0 else { return }
         number_ += 1
         let head = Writer(Kind.data).u32(peerId).u32(UInt32(number_ >> 32)).u32(UInt32(truncatingIfNeeded: number_)).bytes
-        UDP.send(fd, head + tx.seal(number_, plain, head: head), to: peer, port: port)
+        UDP.send(fd, head + tx.seal(number_, plain, head: head), to: peer.ip, port: peer.port)
     }
 
     private func talk() {
@@ -147,7 +169,7 @@ final class Link {
         while isRunning {
             let n = UDP.receive(fd, &buf)
             let now = Now.ms
-            if n.count > 0 { packet(buf, n.count, n.from, now) } else if n.failed { return }
+            if n.count > 0 { packet(buf, n.count, now) } else if n.failed { return }
             if now - tick >= 5 {
                 tick = now
                 lock.lock()
@@ -164,14 +186,14 @@ final class Link {
                 }
                 let quiet = now - heard
                 lock.unlock()
-                if quiet > 3000 { return }          // gone: the PC asleep, the Wi-Fi changed, or iOS paused the app
+                if quiet > (far ? 5000 : 3000) { return }          // gone: the PC asleep, the Wi-Fi changed, or iOS paused the app
             }
         }
         // Give "bye" a moment to get through.
         usleep(20_000)
     }
 
-    private func packet(_ b: [UInt8], _ n: Int, _ from: UInt32, _ now: Int64) {
+    private func packet(_ b: [UInt8], _ n: Int, _ now: Int64) {
         guard n >= 13 + 16 + 1, b[0] == Kind.data else { return }
         var r = Reader(Array(b[1..<13]))
         let id = r.u32(), num = UInt64(r.u32()) << 32 | UInt64(r.u32())
@@ -241,24 +263,40 @@ enum Pairing {
         defer { close(fd) }
         let g = Greeting.pair(code: code, me: me, name: name)
         guard let r = UDP.ask(fd, g.packet, last: 0, port: port, for: Int64(seconds) * 1000, while: go, read: { g.readPair($0) }) else { return nil }
-        return PC(key: r.answer.key, name: r.answer.name, address: r.from)
+        return PC(key: r.answer.key, name: r.answer.name, address: r.from.ip)
     }
 }
 
+#if canImport(Darwin)
+private let MSG_DONTWAIT_ = MSG_DONTWAIT
+#else
+private let MSG_DONTWAIT_ = 0x40
+#endif
+
 enum UDP {
-    static func open() -> Int32? {
+    static func open(small: Bool = false) -> Int32? {
         #if canImport(Darwin)
         let fd = socket(AF_INET, SOCK_DGRAM, 0)
         #else
         let fd = socket(AF_INET, Int32(SOCK_DGRAM.rawValue), 0)
         #endif
         guard fd >= 0 else { return nil }
+        if !small { prepare(fd) }
+        return fd
+    }
+    static func prepare(_ fd: Int32) {
         var size: Int32 = 4 << 20
         while setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, 4) != 0, size > 100_000 { size /= 2 }
         var t = timeval(tv_sec: 0, tv_usec: 4000)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, socklen_t(MemoryLayout<timeval>.size))
-        return fd
     }
+    /// An app may have 256 files open, until it asks for more.
+    static func allowMany() {
+        #if canImport(Darwin)
+        var l = rlimit(); if getrlimit(RLIMIT_NOFILE, &l) == 0, l.rlim_cur < 1024 { l.rlim_cur = min(1024, l.rlim_max); setrlimit(RLIMIT_NOFILE, &l) }
+        #endif
+    }
+    static func home(_ ip: UInt32) -> Bool { ip >> 24 == 10 || ip >> 24 == 127 || ip >> 16 == 0xC0A8 || ip >> 20 == 0xAC1 }
     /// Tests only: where the PC is, when it isn't on a home network.
     static var extra: [UInt32] = []
 
@@ -273,26 +311,35 @@ enum UDP {
         var a = address(ip, port)
         _ = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { sendto(fd, p, p.count, 0, $0, 16) } }
     }
-    static func receive(_ fd: Int32, _ buf: inout [UInt8]) -> (count: Int, from: UInt32, failed: Bool) {
+    static func receive(_ fd: Int32, _ buf: inout [UInt8], wait: Bool = true) -> (count: Int, from: Door, failed: Bool) {
         var a = sockaddr_in(), l: socklen_t = 16
-        let n = withUnsafeMutablePointer(to: &a) { p in p.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &buf, buf.count, 0, $0, &l) } }
-        if n >= 0 { return (n, UInt32(bigEndian: a.sin_addr.s_addr), false) }
-        return (0, 0, !(errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR || errno == ECONNREFUSED || errno == EHOSTUNREACH || errno == EHOSTDOWN))
+        let n = withUnsafeMutablePointer(to: &a) { p in p.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &buf, buf.count, wait ? 0 : Int32(MSG_DONTWAIT_), $0, &l) } }
+        if n >= 0 { return (n, Door(ip: UInt32(bigEndian: a.sin_addr.s_addr), port: UInt16(bigEndian: a.sin_port)), false) }
+        return (0, Door(ip: 0, port: 0), !(errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR || errno == ECONNREFUSED || errno == EHOSTUNREACH || errno == ENETUNREACH || errno == EHOSTDOWN))
     }
 
     /// Sends the same packet again and again, first to where the PC was, then to every address of the networks here.
-    static func ask<T>(_ fd: Int32, _ p: [UInt8], last: UInt32, port: UInt16, for ms: Int64, while go: () -> Bool, read: ([UInt8]) -> T?) -> (answer: T, from: UInt32)? {
+    static func ask<T>(_ fd: Int32, _ p: [UInt8], last: UInt32, port: UInt16, for ms: Int64, away: () -> Away? = { nil }, while go: () -> Bool, read: ([UInt8]) -> T?) -> (answer: T, from: Door, fd: Int32)? {
         var buf = [UInt8](repeating: 0, count: 2048)
-        let began = Now.ms; var direct: Int64 = -1000, around: [UInt32] = [], aroundAt = began + (last == 0 ? 0 : 500), tried = 0
-        while go(), Now.ms - began < ms {
+        let began = Now.ms; var direct: Int64 = -1000, around: [UInt32] = [], aroundAt = began + (last == 0 ? 0 : 500), tried = 0, out: Away?
+        // On a Wi-Fi it may be the home one: a moment for the short way first.
+        let outAt = began + (neighbours().isEmpty ? 0 : 1500)
+        while go(), Now.ms - began < ms || out != nil && out?.end == nil {
             let now = Now.ms
+            if out == nil, now >= outAt { out = away() }
+            out?.step(now)
+            if let r = out?.look(now, read) { return r }
             if now - direct > 200 { direct = now; if last != 0 { send(fd, p, to: last, port: port) }; for x in extra { send(fd, p, to: x, port: port) } }
             if around.isEmpty, now >= aroundAt { around = neighbours(); aroundAt = now + 2000; tried += 1 }
             // A few at a time: the phone has to find out each address first, and drops what it can't send.
             for x in around.prefix(16) { send(fd, p, to: x, port: port) }
             around.removeFirst(min(16, around.count))
             let r = receive(fd, &buf)
-            if r.count > 0, let a = read(Array(buf[0..<r.count])) { return (a, r.from) }
+            if r.count > 0 {
+                let b = Array(buf[0..<r.count])
+                if let a = read(b) { return (a, r.from, fd) }
+                out?.heard(b, r.from)
+            }
             if r.failed { return nil }
         }
         return nil
@@ -315,8 +362,7 @@ enum UDP {
         return r
     }
     static func hosts(_ ip: UInt32, _ mask: UInt32) -> [UInt32] {
-        let home = ip >> 24 == 10 || ip >> 16 == 0xC0A8 || ip >> 20 == 0xAC1
-        guard home, mask != 0xffff_ffff else { return [] }
+        guard home(ip), mask != 0xffff_ffff else { return [] }
         let m = max(mask, 0xffff_fc00), net = ip & m, last = net | ~m
         return last - net < 2 ? [] : ((net + 1)..<last).filter { $0 != ip }
     }

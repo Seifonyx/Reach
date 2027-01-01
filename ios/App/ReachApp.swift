@@ -74,7 +74,7 @@ struct PairView: View {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Pair with your PC").font(.system(size: 32, weight: .bold))
-                    Text("Open Reach on the PC, choose Pair an iPhone, and type the code it shows. Both have to be on the same Wi-Fi.")
+                    Text("Open Reach on the PC, choose Pair an iPhone, and type the code it shows. Do this once at home, on the same Wi-Fi. After that it works from anywhere.")
                         .font(.body).foregroundStyle(Look.quiet).fixedSize(horizontal: false, vertical: true)
                 }
                 TextField("", text: $code, prompt: Text("XXXX-XXXX-XXXX-XXXX").foregroundStyle(Color.white.opacity(0.22)))

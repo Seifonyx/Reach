@@ -25,7 +25,8 @@ struct DeskView: View {
         VStack(spacing: 16) {
             ProgressView().controlSize(.large).tint(.white)
             Text(model.state == .interrupted ? "Connection lost. Trying again" : "Looking for \(model.pc?.name ?? "your PC")").font(.headline)
-            Text("Reach has to be open on the PC.").font(.subheadline).foregroundStyle(Look.quiet)
+            Text(model.trouble ?? "At home or away, Reach has to be open on the PC.").font(.subheadline).foregroundStyle(Look.quiet)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 340)
             Button("Stop") { model.close() }.buttonStyle(.bordered).tint(.white).padding(.top, 4).accessibilityIdentifier("stop")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.72)).ignoresSafeArea()
