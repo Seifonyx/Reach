@@ -1,0 +1,205 @@
+import SwiftUI
+import UIKit
+
+/// The PC's screen with what lies over it.
+struct DeskView: View {
+    @ObservedObject var model: Model
+    @State private var keyboard = false
+    @State private var numbers = false
+    @State private var menu = true
+    var body: some View {
+        ZStack {
+            Desk(model: model, keyboard: $keyboard).ignoresSafeArea()
+            if model.state != .connected { waiting } else if model.screen.locked { locked }
+            VStack { Spacer(); HStack { Spacer(); controls } }
+                .padding(.trailing, 10).padding(.bottom, keyboard ? 62 : 10)
+            if numbers, !model.numbers.isEmpty {
+                VStack { HStack { Text(model.numbers).font(.caption.monospacedDigit()).padding(10).background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 10)); Spacer() }; Spacer() }
+                    .padding(10).allowsHitTesting(false)
+            }
+        }
+        .statusBarHidden().persistentSystemOverlays(.hidden)
+    }
+
+    private var waiting: some View {
+        VStack(spacing: 16) {
+            ProgressView().controlSize(.large).tint(.white)
+            Text(model.state == .interrupted ? "Connection lost. Trying again" : "Looking for \(model.pc?.name ?? "your PC")").font(.headline)
+            Text("Reach has to be open on the PC.").font(.subheadline).foregroundStyle(Look.quiet)
+            Button("Stop") { model.close() }.buttonStyle(.bordered).tint(.white).padding(.top, 4).accessibilityIdentifier("stop")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.72)).ignoresSafeArea()
+    }
+    private var locked: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "lock.fill").font(.title)
+            Text("The PC is at its sign-in screen").font(.headline)
+            Text("Windows shows that one only on the PC itself. Reach goes on once someone has signed in.").font(.subheadline).foregroundStyle(Look.quiet).multilineTextAlignment(.center)
+        }
+        .padding(24).frame(maxWidth: 360).background(Look.raised, in: RoundedRectangle(cornerRadius: 20)).padding(20)
+    }
+
+    private var controls: some View {
+        HStack(spacing: 2) {
+            if menu {
+                tool("xmark", "Disconnect", on: false) { model.close() }
+                tool("speedometer", "Show speed", on: numbers) { numbers.toggle() }
+                tool(model.trackpad ? "rectangle.and.hand.point.up.left.filled" : "hand.tap.fill", model.trackpad ? "Use touch" : "Use trackpad", on: false) { model.trackpad.toggle() }
+                tool("keyboard", "Keyboard", on: keyboard) { keyboard.toggle() }
+            }
+            tool(menu ? "chevron.right" : "slider.horizontal.3", menu ? "Hide controls" : "Show controls", on: false) { withAnimation(.snappy(duration: 0.2)) { menu.toggle() } }
+        }
+        .padding(4).background(Look.raised.opacity(0.94), in: Capsule()).overlay(Capsule().stroke(Look.line))
+    }
+    private func tool(_ icon: String, _ name: String, on: Bool, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Image(systemName: icon).font(.system(size: 17, weight: .medium)).frame(width: 44, height: 44)
+                .foregroundStyle(on ? Color.black : .white).background(on ? Look.accent : .clear, in: Circle())
+        }.accessibilityLabel(name).accessibilityIdentifier(name)
+    }
+}
+
+struct Desk: UIViewControllerRepresentable {
+    @ObservedObject var model: Model
+    @Binding var keyboard: Bool
+    func makeUIViewController(context: Context) -> DeskController {
+        let c = DeskController(model)
+        c.keyboardClosed = { if keyboard { keyboard = false } }
+        return c
+    }
+    func updateUIViewController(_ c: DeskController, context: Context) { c.update(keyboard: keyboard) }
+}
+
+final class DeskController: UIViewController {
+    private let model: Model, hands = Hands(), surface = Surface(), pointer = UIImageView(), stage = UIView()
+    private var view_ = Viewport(), cursor = CursorPlace(), shapes: [Int: (CGImage, CGPoint)] = [:], order: [Int] = []
+    private var clock: CADisplayLink?, ids: [ObjectIdentifier: Int] = [:], nextId = 0, keyboardHeight = 0.0
+    private let feel = UIImpactFeedbackGenerator(style: .medium)
+    private var said: [String] = []
+    var keyboardClosed: () -> Void = {}
+
+    init(_ m: Model) { model = m; super.init(nibName: nil, bundle: nil) }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        stage.layer.addSublayer(model.player.layer); stage.isUserInteractionEnabled = false
+        pointer.isUserInteractionEnabled = false; pointer.layer.magnificationFilter = .trilinear
+        surface.addSubview(stage); surface.addSubview(pointer)
+        surface.isMultipleTouchEnabled = true; surface.clipsToBounds = true
+        surface.isAccessibilityElement = true; surface.accessibilityIdentifier = "desk"; surface.accessibilityLabel = "The PC's screen"
+        surface.accessibilityTraits = .allowsDirectInteraction
+        surface.touched = { [weak self] k, t, e in self?.touched(k, t, e) }
+        surface.typed = { [weak self] in self?.typed($0) }
+        surface.pressed = { [weak self] k, d in self?.pressed(k, d) }
+        surface.closed = { [weak self] in self?.keyboardClosed() }
+        view.addSubview(surface)
+        model.player.onCursor = { [weak self] c in self?.moved(c) }
+        model.player.onShape = { [weak self] id, i, hot in
+            guard let self else { return }
+            shapes[id] = (i, hot); order.append(id)
+            if order.count > 24 { shapes[order.removeFirst()] = nil }
+            draw()
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(away), name: UIApplication.willResignActiveNotification, object: nil)
+    }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        let c = CADisplayLink(target: Weak(self), selector: #selector(Weak.tick)); c.add(to: .main, forMode: .common); clock = c
+    }
+    override func viewDidDisappear(_ animated: Bool) { super.viewDidDisappear(animated); clock?.invalidate(); clock = nil; away() }
+    private final class Weak { weak var c: DeskController?; init(_ c: DeskController) { self.c = c }; @objc func tick() { c?.tick() } }
+
+    override var prefersHomeIndicatorAutoHidden: Bool { true }
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
+
+    func update(keyboard: Bool) {
+        hands.mode = model.trackpad ? .trackpad : .touch
+        view_.picture(Double(model.screen.width), Double(model.screen.height))
+        if keyboard != surface.isFirstResponder { if keyboard { surface.becomeFirstResponder() } else { surface.resignFirstResponder() } }
+        draw()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        surface.frame = view.bounds
+        fitIn()
+    }
+    private func fitIn() {
+        // The picture stays clear of the camera and of the keyboard.
+        let s = view.safeAreaInsets, b = view.bounds, sides = b.width > b.height ? max(s.left, s.right) : 0, top = b.width > b.height ? 0 : s.top
+        inset = CGPoint(x: sides, y: top)
+        view_.resize(b.width - sides * 2, b.height - top - max(keyboardHeight, 0))
+        draw()
+    }
+    private var inset = CGPoint.zero
+    @objc private func keyboardMoves(_ n: Notification) {
+        guard let f = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+        keyboardHeight = max(0, view.bounds.height - view.convert(f, from: nil).minY)
+        UIView.animate(withDuration: 0.25) { self.fitIn() }
+    }
+
+    private func draw() {
+        let s = view_.size
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        stage.frame = CGRect(x: inset.x + view_.x, y: inset.y + view_.y, width: s.width, height: s.height)
+        model.player.layer.frame = stage.bounds
+        if cursor.on, let (i, hot) = shapes[cursor.shape] {
+            // As big as on the PC, but never too small to see.
+            let k = max(view_.scale, 0.45), p = view_.onScreen(pointX: Double(cursor.x), pointY: Double(cursor.y))
+            if pointer.image?.cgImage !== i { pointer.image = UIImage(cgImage: i) }
+            pointer.isHidden = false
+            pointer.frame = CGRect(x: inset.x + p.x - hot.x * k, y: inset.y + p.y - hot.y * k, width: Double(i.width) * k, height: Double(i.height) * k)
+        } else { pointer.isHidden = true }
+        CATransaction.commit()
+        if model.demo { surface.accessibilityValue = "zoom \(String(format: "%.1f", view_.zoom)), shown \(model.player.total), did \(said.joined(separator: " "))" }
+    }
+    private func moved(_ c: CursorPlace) {
+        let was = cursor
+        cursor = c
+        if hands.mode == .trackpad, view_.zoom > 1, was.x != c.x || was.y != c.y { view_.follow(pointX: Double(c.x), pointY: Double(c.y)) }
+        draw()
+    }
+
+    // MARK: fingers
+
+    private func touched(_ kind: Surface.Touch, _ touches: Set<UITouch>, _ event: UIEvent?) {
+        for t in touches {
+            let key = ObjectIdentifier(t), q = t.location(in: surface), p = Spot(x: q.x - inset.x, y: q.y - inset.y)
+            switch kind {
+            case .down: nextId += 1; ids[key] = nextId; perform(hands.down(nextId, p, t.timestamp))
+            case .move: if let i = ids[key] { perform(hands.move(i, p, t.timestamp)) }
+            case .up: if let i = ids.removeValue(forKey: key) { perform(hands.up(i, p, t.timestamp)) }
+            case .lost: ids = [:]; perform(hands.cancel()); return
+            }
+        }
+    }
+    private func tick() { perform(hands.tick(CACurrentMediaTime())); if model.demo { draw() } }
+    @objc private func away() { ids = [:]; perform(hands.cancel()); surface.letGo() }
+
+    private func perform(_ acts: [Act]) {
+        let l = model.link
+        func place(_ s: Spot?) -> (x: Int, y: Int)? { s.map { view_.onPicture($0) } }
+        for a in acts {
+            if model.demo, a != .held { said.append(String("\(a)".prefix { $0 != "(" })); if said.count > 6 { said.removeFirst() } }
+            switch a {
+            case .click(let b, let at): let p = place(at); l?.button(b, down: true, at: p); l?.button(b, down: false, at: p)
+            case .down(let at): l?.button(0, down: true, at: place(at))
+            case .up(let at): l?.button(0, down: false, at: place(at))
+            case .drag(let to): let p = view_.onPicture(to); l?.point(p.x, p.y)
+            case .glide(let x, let y): l?.glide(x / max(view_.scale, 0.3) * 0.6, y / max(view_.scale, 0.3) * 0.6)
+            case .wheel(let x, let y): l?.wheel(x, y)
+            case .pan(let x, let y): view_.pan(x, y); draw()
+            case .zoom(let k, let at): view_.zoom(k, at: at); draw()
+            case .held: feel.impactOccurred()
+            }
+        }
+    }
+
+    // MARK: keys
+
+    private func typed(_ s: String) { model.link?.text(s); if model.demo { said.append("typed"); draw() } }
+    private func pressed(_ vk: Int, _ down: Bool) { model.link?.key(vk, down: down); if model.demo, down { said.append("key\(vk)"); draw() } }
+}

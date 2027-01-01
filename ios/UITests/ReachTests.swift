@@ -1,0 +1,46 @@
+import XCTest
+
+/// The real app on the simulator. "-demo" plays a short film from the PC's own encoder in place of a PC.
+final class ReachTests: XCTestCase {
+    override func setUp() { continueAfterFailure = true }
+
+    private func shot(_ name: String) { let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a) }
+    private func open(_ arguments: String...) -> XCUIApplication { let a = XCUIApplication(); a.launchArguments = arguments; a.launch(); return a }
+    // A view that takes typing counts as a text view.
+    private func screen(_ a: XCUIApplication) -> XCUIElement { a.textViews["desk"] }
+    private func said(_ a: XCUIApplication) -> String { screen(a).value as? String ?? "" }
+    private func wait(_ what: String, _ a: XCUIApplication, _ has: @escaping (String) -> Bool) {
+        let end = Date() + 8
+        while Date() < end { if has(said(a)) { return }; usleep(200_000) }
+        XCTFail("\(what): \(said(a))")
+    }
+
+    func testPairing() {
+        let a = open("-fresh"), code = a.textFields["code"]
+        XCTAssert(code.waitForExistence(timeout: 20)); XCTAssertFalse(a.buttons["pair"].isEnabled)
+        code.tap(); code.typeText("abcdefgh")
+        XCTAssertEqual(code.value as? String, "ABCD-EFGH")
+        code.typeText("jkmn2345")
+        XCTAssert(a.buttons["pair"].isEnabled); shot("1 pairing")
+    }
+
+    func testScreen() {
+        let a = open("-demo"), desk = screen(a)
+        XCTAssert(desk.waitForExistence(timeout: 20))
+        wait("the film is decoded", a) { s in (s.components(separatedBy: "shown ").last?.split(separator: ",").first).flatMap { Int($0) } ?? 0 > 40 }
+        shot("2 upright")
+        XCUIDevice.shared.orientation = .landscapeLeft; sleep(1)
+        shot("3 sideways")
+        desk.coordinate(withNormalizedOffset: .init(dx: 0.4, dy: 0.4)).tap(); wait("a tap clicks", a) { $0.hasSuffix("click") }
+        desk.coordinate(withNormalizedOffset: .init(dx: 0.4, dy: 0.3)).press(forDuration: 0.7, thenDragTo: desk.coordinate(withNormalizedOffset: .init(dx: 0.6, dy: 0.5)))
+        wait("hold and move drags", a) { $0.contains("down") && $0.hasSuffix("up") }
+        desk.pinch(withScale: 2.5, velocity: 2); wait("two fingers zoom", a) { !$0.hasPrefix("zoom 1.0") }
+        shot("4 zoomed")
+        XCUIDevice.shared.orientation = .portrait; sleep(1)
+        a.buttons["Keyboard"].tap()
+        XCTAssert(a.buttons["key Ctrl"].waitForExistence(timeout: 8)); a.buttons["key Ctrl"].tap(); shot("5 keyboard")
+        XCTAssert(a.buttons["key Ctrl"].isSelected)
+        a.buttons["key Esc"].tap(); wait("keys arrive", a) { $0.contains("key17") && $0.hasSuffix("key27") }
+        XCTAssertFalse(a.buttons["key Ctrl"].isSelected, "Ctrl is let go after one key")
+    }
+}

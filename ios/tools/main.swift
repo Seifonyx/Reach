@@ -1,0 +1,156 @@
+// Tests of ios/Core on Linux or a Mac, and the same code against the real PC program.
+//   coretest                     all checks
+//   coretest live <code> <pc address> <seconds>   pairs, opens, counts pictures, clicks, types
+import Foundation
+setvbuf(stdout, nil, _IOLBF, 0)
+var right = 0, all = 0
+func check(_ what: String, _ ok: Bool) { all += 1; if ok { right += 1 } else { print("WRONG: \(what)") } }
+func un(_ s: String) -> [UInt8] { let c = Array(s); return stride(from: 0, to: c.count, by: 2).map { UInt8(String(c[$0...($0 + 1)]), radix: 16)! } }
+func hex(_ b: [UInt8]) -> String { b.map { String(format: "%02x", $0) }.joined() }
+
+func crypto() {
+    check("GCM of nothing", hex(Gcm([UInt8](repeating: 0, count: 32)).seal(0, [], head: [])) == "530f8afbc74536b9a963b4f1c4cb738b")
+    let g = Gcm([UInt8](repeating: 0, count: 32))
+    check("GCM of zeros", hex(g.seal(0, [UInt8](repeating: 0, count: 16), head: [])) == "cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919")
+    var s = g.seal(7, [1, 2, 3], head: [9]); check("opens", g.open(7, s[...], head: [9]) == [1, 2, 3]); check("other head", g.open(7, s[...], head: [8]) == nil)
+    s[1] ^= 1; check("changed", g.open(7, s[...], head: [9]) == nil)
+    check("HMAC (RFC 4231, 2)", hex(Crypt.hmac(Array("Jefe".utf8), Array("what do ya want for nothing?".utf8))) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
+    let a = KeyPair(), b = KeyPair(secret: KeyPair().secret)!
+    check("both agree", a.agree(b.pub) != nil && a.agree(b.pub) == b.agree(a.pub))
+    var off = b.pub; off[63] ^= 1; check("a point beside the curve", a.agree(off) == nil)
+    // RFC 5903, 8.1
+    let i = KeyPair(secret: un("C88F01F510D9AC3F70A292DAA2316DE544E9AAB8AFE84049C62A9C57862D1433"))!
+    let r = un("D12DFB5289C8D4F81208B70270398C342296970A0BCCB74C736FC7554494BF6356FBF3CA366CC23E8157854C13C58D6AAC23F046ADA30F8353E74F33039872AB")
+    check("the book's example", i.agree(r) == Crypt.sha(un("D6840F6B42F6EDAFD13116E0E12565202FEF8E9ECE7DCE03812464D04B9442DE")))
+}
+func wires() {
+    let b = Writer(9).u16(65535).u32(0xdeadbeef).i32(-5).str("جوه Reach").bytes; var r = Reader(b, at: 1)
+    check("numbers", r.u16() == 65535 && r.u32() == 0xdeadbeef && Int32(bitPattern: r.u32()) == -5 && r.str() == "جوه Reach" && !r.bad); _ = r.u8(); check("past the end", r.bad)
+    var p = Replay(); check("replay", p.take(5) && !p.take(5) && p.take(3) && !p.take(3) && p.take(9000) && !p.take(5) && p.take(9000 - 2047) && !p.take(9000 - 2048))
+    check("code", Code.clean("abcd-efoi 2345-678٩") == "ABCDEF0123456789" && Code.pretty("abcdef") == "ABCD-EF" && Code.secret("0l") == Code.secret("O1"))
+    check("addresses", UDP.hosts(0xC0A86425, 0xffffff00).count == 253 && UDP.hosts(0xC0A86425, 0xffff0000).count == 1021 && UDP.hosts(0x08080808, 0xffffff00).isEmpty && UDP.hosts(0x0A070001, 0xffffffff).isEmpty)
+}
+struct Dice { var s: UInt64 = 88172645463325252; mutating func roll(_ n: Int) -> Int { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return Int(s % UInt64(n)) } }
+func reliable() {
+    var d = Dice(); let a = Reliable(), b = Reliable(); var ab: [[UInt8]] = [], ba: [[UInt8]] = [], got: [[UInt8]] = [], sent: [[UInt8]] = []
+    a.send = { ab.append($0) }; b.send = { ba.append($0) }
+    for i in 0..<40 { let m = (0..<(1 + d.roll(i % 10 == 0 ? 30000 : 300))).map { _ in UInt8(d.roll(256)) }; sent.append(m); a.post(m, 0) }
+    var now: Int64 = 0
+    while a.pending > 0, now < 60000 {
+        now += 10
+        var x = ab; ab = []; if x.count > 2 { x.swapAt(0, x.count - 1) }
+        for p in x where d.roll(100) >= 20 { got += b.part(p); if d.roll(10) == 0 { got += b.part(p) } }
+        let y = ba; ba = []; for p in y where d.roll(100) >= 20 { a.acked(p, now) }
+        a.tick(now)
+    }
+    check("messages arrive whole, once and in order with a fifth lost", got == sent)
+}
+func video(_ f: UInt32, _ i: Int, _ n: Int, key: Bool = false) -> [UInt8] { Writer(Inside.video).u32(f).u16(i).u16(n).u8(key ? 1 : 0).u32(f * 16).raw([UInt8(f & 255), UInt8(i)]).bytes }
+func pictures() {
+    let f = Frames()
+    check("nothing before a whole picture", f.add(video(1, 0, 1), 0).isEmpty && f.missing(0).needKey && !f.missing(10).needKey)
+    check("half", f.add(video(2, 0, 2, key: true), 20).isEmpty)
+    check("whole", f.add(video(2, 1, 2, key: true), 21).map(\.number) == [2])
+    check("not in order waits", f.add(video(4, 0, 1), 40).isEmpty && f.missing(41).packets.isEmpty)
+    let m = f.missing(50).packets; var r = Reader(m.first ?? [0], at: 1); check("asks for the gap", m.count == 1 && r.u32() == 3)
+    check("not twice at once", f.missing(55).packets.isEmpty && f.missing(100).packets.count == 1)
+    check("then both", f.add(video(3, 0, 1), 101).map(\.number) == [3, 4])
+    _ = f.add(video(5, 0, 3), 110); _ = f.add(video(5, 2, 3), 110)
+    let q = f.missing(130).packets; r = Reader(q.first ?? [0], at: 1); check("asks for the missing part", q.count == 1 && r.u32() == 5 && r.u8() == 1 && r.u16() == 1)
+    _ = f.add(video(6, 0, 1), 140)
+    check("gives up after 400 ms and asks for a whole one", f.missing(520).needKey)
+    check("a whole one starts again", f.add(video(9, 0, 1, key: true), 530).map(\.number) == [9])
+    f.heard(latest: 10); _ = f.missing(540); check("hears of a picture that never came", f.missing(546).packets.count == 1)
+    check("a newer whole picture is jumped to", f.add(video(12, 0, 1, key: true), 547).map(\.number) == [12])
+    check("loss is counted", f.takeLoss() > 0 && f.takeLoss() == 0)
+    let u = H264.split([0, 0, 0, 1, 0x67, 1, 2, 0, 0, 0, 1, 0x68, 3, 0, 0, 1, 0x65, 7, 8, 9])
+    check("units", u.sps == [0x67, 1, 2] && u.pps == [0x68, 3] && u.picture == [0, 0, 0, 4, 0x65, 7, 8, 9])
+}
+
+func hands() {
+    let h = Hands(), a = Spot(x: 100, y: 100), b = Spot(x: 200, y: 100)
+    func at(_ x: Double, _ y: Double) -> Spot { Spot(x: x, y: y) }
+    check("a tap clicks there", h.down(1, a, 0) == [] && h.up(1, a, 0.1) == [.click(button: 0, at: a)])
+    check("a second tap beside it is a double click in one place", h.down(1, at(112, 95), 0.25) == [] && h.up(1, at(112, 95), 0.3) == [.click(button: 0, at: a)])
+    check("hold and let go is a right click", h.down(1, a, 2) == [] && h.tick(2.2) == [] && h.tick(2.45) == [.held] && h.tick(2.5) == [] && h.up(1, a, 2.6) == [.click(button: 1, at: a)])
+    _ = h.down(1, a, 4); _ = h.tick(4.5)
+    check("hold and move drags from the start", h.move(1, at(120, 100), 4.6) == [.down(at: a), .drag(to: at(120, 100))] && h.move(1, b, 4.7) == [.drag(to: b)] && h.up(1, b, 4.8) == [.up(at: b)])
+    _ = h.down(1, a, 6); _ = h.move(1, at(100, 120), 6.02)
+    check("a swipe down scrolls up, like paper", h.move(1, at(100, 140), 6.04) == [.wheel(0, 60)] && h.move(1, at(90, 140), 6.06) == [.wheel(30, 0)])
+    check("letting go in motion runs out", h.up(1, at(90, 140), 6.07) == [] && !h.tick(6.1).isEmpty && { for i in 0..<300 { _ = h.tick(6.1 + Double(i) / 60) }; return h.tick(12).isEmpty }())
+    _ = h.down(1, a, 20); _ = h.down(2, b, 20.02)
+    check("two fingers tapped are a right click between them", h.up(1, a, 20.1) == [.click(button: 1, at: at(150, 100))] && h.up(2, b, 20.12) == [])
+    _ = h.down(1, a, 22); _ = h.down(2, b, 22); _ = h.move(2, at(230, 100), 22.1)
+    check("two fingers zoom", h.move(2, at(360, 100), 22.2) == [.pan(65, 0), .zoom(2, at: at(230, 100))] && h.up(2, at(360, 100), 22.3) == [] && h.move(1, b, 22.4) == [] && h.up(1, b, 22.5) == [])
+    _ = h.down(1, a, 24); _ = h.tick(24.5); _ = h.move(1, b, 24.6)
+    check("an interruption lets the button go", h.cancel() == [.up(at: b)])
+    h.mode = .trackpad
+    check("trackpad: a tap clicks at the pointer", h.down(1, a, 30) == [] && h.up(1, a, 30.1) == [.click(button: 0, at: nil)])
+    _ = h.down(1, b, 30.2)
+    check("trackpad: tap, touch and move drags", h.move(1, at(220, 100), 30.25) == [.down(at: nil)] && h.move(1, at(221, 100), 30.3).count == 1 && h.up(1, b, 30.5) == [.up(at: nil)])
+    _ = h.down(1, a, 32); _ = h.move(1, at(111, 100), 32.1)
+    if case .glide(let x, _)? = h.move(1, at(112, 100), 32.2).first { check("trackpad: slow is exact", x > 0.99 && x < 1.1) } else { check("trackpad moves", false) }
+    if case .glide(let x, _)? = h.move(1, at(132, 100), 32.21).first { check("trackpad: fast goes further", x > 50) } else { check("trackpad moves", false) }
+    _ = h.up(1, b, 32.3); _ = h.down(1, a, 34); _ = h.down(2, b, 34); _ = h.move(1, at(100, 125), 34.1)
+    check("trackpad: two fingers scroll", h.move(2, at(200, 120), 34.15) == [.wheel(0, 30)])
+}
+func viewports() {
+    var v = Viewport(); v.resize(844, 390)
+    check("fitted and in the middle", abs(v.size.height - 390) < 0.01 && abs(v.x - 75.33) < 0.01 && v.y == 0)
+    check("corners", v.onPicture(Spot(x: v.x, y: 0)) == (0, 0) && v.onPicture(Spot(x: 844, y: 390)) == (65535, 65535) && v.onPicture(Spot(x: 422, y: 195)) == (32768, 32768))
+    let p = Spot(x: 300, y: 100), before = v.onPicture(p); v.zoom(3, at: p); let after = v.onPicture(p)
+    check("zooming keeps what is under the fingers", abs(before.x - after.x) < 3 && abs(before.y - after.y) < 3)
+    v.pan(5000, 5000); check("never past the edge", v.x == 0 && v.y == 0)
+    v.follow(pointX: 1919, pointY: 1079); let q = v.onScreen(pointX: 1919, pointY: 1079); check("follows the pointer", q.x <= 844 && q.y <= 390 && q.x > 700)
+    v.zoom(0.01, at: p); check("never smaller than fitted", v.zoom == 1); v.resize(390, 700); check("turned", abs(v.size.width - 390) < 0.01 && v.x == 0)
+}
+
+func live(_ code: String, _ ip: String, _ seconds: Int) {
+    let parts = ip.split(separator: ".").compactMap { UInt32($0) }, address = parts.reduce(0) { $0 << 8 | $1 }
+    UDP.extra = [address]
+    let me = KeyPair()
+    check("a wrong code doesn't pair", Pairing.run(code: "0000-0000-0000-0000", me: me, name: "test", port: 47801, seconds: 1, while: { true }) == nil)
+    guard let pc = Pairing.run(code: code, me: me, name: "Test phone", port: 47801, while: { true }) else { check("pairs", false); return }
+    check("pairs with a named PC", !pc.name.isEmpty)
+    let lock = NSLock(); var got: [Picture] = [], ages: [Int] = [], screen: ScreenInfo?, cursor: CursorPlace?, shape: Shape?, states: [LinkState] = []
+    let link = Link(pc: pc, me: me, port: 47801)
+    link.onState = { s in lock.lock(); states.append(s); lock.unlock() }
+    link.onPicture = { p in let a = link.age(p.at); lock.lock(); got.append(p); if let a { ages.append(a) }; lock.unlock() }
+    link.onScreen = { s in lock.lock(); screen = s; lock.unlock() }; link.onCursor = { c in lock.lock(); cursor = c; lock.unlock() }; link.onShape = { s in lock.lock(); shape = s; lock.unlock() }
+    link.start()
+    let began = Now.ms; var typed = 0
+    while Now.ms - began < Int64(seconds) * 1000 {
+        usleep(200_000)
+        link.button(0, down: true, at: (1000, 2000)); link.button(0, down: false, at: (1000, 2000)); link.text("س"); typed += 1
+        if typed == 1 { link.stats("test") }
+    }
+    usleep(300_000); lock.lock()
+    let ok = zip(got, got.dropFirst()).filter { $1.number == $0.number &+ 1 }.count
+    check("opens", states.contains(.connected)); check("the screen's size", screen?.width == 1920 && screen?.videoHeight == 1080)
+    check("the pointer and its picture", cursor?.on == true && shape?.width == 2)
+    check("first picture is whole", got.first?.key == true && H264.split(got.first?.data ?? []).sps != nil)
+    check("at least 45 pictures a second (\(got.count / max(1, seconds)))", got.count > seconds * 45)
+    check("none left out (\(got.count - 1 - ok))", got.count - 1 - ok <= 1)
+    ages.sort()
+    print("\(got.count) pictures in \(seconds) s, from the PC's change to whole at the phone's side: middle \(ages.isEmpty ? -1 : ages[ages.count / 2]) ms, 95% \(ages.isEmpty ? -1 : ages[ages.count * 95 / 100]) ms, there and back \(link.rtt) ms, clicks \(typed * 2)")
+    lock.unlock()
+    link.stop(); usleep(200_000)
+}
+/// The PC ends it. This phone behaves as if it never heard that, and tries to come back at once.
+func ended(_ code: String, _ ip: String) {
+    let address = ip.split(separator: ".").compactMap { UInt32($0) }.reduce(0) { $0 << 8 | $1 }, me = KeyPair()
+    UDP.extra = [address]
+    guard let pc = Pairing.run(code: code, me: me, name: "Test phone", port: 47801, while: { true }) else { check("pairs", false); return }
+    let lock = NSLock(); var told = false, back = false
+    let a = Link(pc: pc, me: me, port: 47801), b = Link(pc: pc, me: me, port: 47801)
+    a.onPcEnded = { lock.lock(); told = true; lock.unlock() }; b.onState = { s in if s == .connected { lock.lock(); back = true; lock.unlock() } }
+    a.start(); let began = Now.ms
+    while Now.ms - began < 8000 { usleep(100_000); a.button(0, down: true, at: (1, 1)); a.button(0, down: false, at: (1, 1)); lock.lock(); let t = told; lock.unlock(); if t { break } }
+    b.start(); usleep(4_000_000); lock.lock()
+    check("the phone hears that the PC ended it", told); check("and stays out for a while", !back); lock.unlock(); b.stop()
+}
+
+let args = CommandLine.arguments
+if args.count > 3, args[1] == "ended" { ended(args[2], args[3]) } else if args.count > 4, args[1] == "live" { live(args[2], args[3], Int(args[4])!) } else { crypto(); wires(); reliable(); pictures(); hands(); viewports() }
+print("Phone core checks: \(right) of \(all) right -- \(right == all ? "PASS" : "FAIL")")
+exit(right == all ? 0 : 1)

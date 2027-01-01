@@ -1,0 +1,22 @@
+# Builds and tests the iPhone app. Only pushes that change it start a run.
+name: iOS
+on:
+  push:
+    paths: ['ios/**', 'ci/ios.sh', '.github/workflows/ios.yml', '!**/*.md']
+  workflow_dispatch:
+concurrency: { group: "ios-${{ github.ref }}", cancel-in-progress: true }
+permissions: { contents: read }
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app
+      - uses: actions/cache@v4
+        with: { path: ~/.cache/xcodegen, key: xcodegen-2.49.0 }
+      - run: bash ci/ios.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: reach, path: ios/build/out, retention-days: 14 }

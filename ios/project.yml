@@ -1,0 +1,45 @@
+# Made into Reach.xcodeproj by XcodeGen on GitHub's Mac (there is no Mac here).
+name: Reach
+options:
+  bundleIdPrefix: io.github.seifonyx
+  deploymentTarget: { iOS: "18.0" }
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Manual
+targets:
+  Reach:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: Core
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.seifonyx.reach
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    scheme: { testTargets: [ReachUITests] }
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Reach
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIRequiresFullScreen: true
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        CADisableMinimumFrameDurationOnPhone: true
+        ITSAppUsesNonExemptEncryption: false
+        NSLocalNetworkUsageDescription: Reach finds your PC on your Wi-Fi and shows its screen.
+  ReachUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings: { base: { GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: io.github.seifonyx.reach.uitests } }
+    dependencies: [{ target: Reach }]

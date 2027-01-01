@@ -1,0 +1,7 @@
+pc/out/
+*.exe
+ios/build/
+ios/*.xcodeproj
+ios/.build/
+.DS_Store
+ios/App/Info.plist
