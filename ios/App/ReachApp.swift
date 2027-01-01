@@ -32,9 +32,9 @@ struct Root: View {
         ZStack {
             Look.back.ignoresSafeArea()
             if model.pc == nil { PairView(model: model) } else {
-                HomeView(model: model)
-                // Locked, the PC's screen isn't there at all: no keyboard, nothing for VoiceOver.
-                if model.open, !guardian.locked { DeskView(model: model).background(Color.black.ignoresSafeArea()).transition(.opacity) }
+                // One of them at a time. Left behind and only hidden, the first page could still be reached by VoiceOver (seen in the
+                // tests): SwiftUI's "hidden" doesn't get into a NavigationStack.
+                if guardian.locked {} else if !model.open { HomeView(model: model) } else { DeskView(model: model).background(Color.black.ignoresSafeArea()).transition(.opacity) }
                 if guardian.locked { Cover(guardian: guardian).transition(.opacity) }
             }
             if let t = model.toast, !guardian.locked {

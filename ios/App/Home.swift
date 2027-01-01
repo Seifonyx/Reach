@@ -1,4 +1,3 @@
-import Combine
 import SwiftUI
 
 /// The PC at a glance, and everything that needs no look at its screen.
@@ -20,7 +19,7 @@ struct HomeView: View {
                 }
                 .padding(.horizontal, 16).padding(.bottom, 32).frame(maxWidth: 560).frame(maxWidth: .infinity)
             }
-            .background { Look.back.ignoresSafeArea(); Behind(model: model).frame(width: 0, height: 0) }
+            .background(Look.back.ignoresSafeArea())
             .navigationTitle("Reach")
             .background { if model.demo { Color.clear.accessibilityElement().accessibilityIdentifier("sound check").accessibilityValue(model.heard) } }
             .toolbar { ToolbarItem(placement: .topBarTrailing) { NavigationLink { SettingsView(model: model) } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings").accessibilityIdentifier("settings") } }
@@ -202,25 +201,6 @@ struct WindowsView: View {
         .scrollContentBackground(.hidden).background(Look.back.ignoresSafeArea())
         .navigationTitle("Open windows").navigationBarTitleDisplayMode(.inline)
         .onAppear { model.loadWindows() }.refreshable { model.loadWindows() }
-    }
-}
-
-/// What lies behind the PC's screen or the lock must not be there for VoiceOver either. SwiftUI's own "hidden" stops at a
-/// NavigationStack (seen in the tests), so this tells the navigation controller itself.
-struct Behind: UIViewControllerRepresentable {
-    let model: Model
-    func makeUIViewController(context: Context) -> Watch { Watch(model) }
-    func updateUIViewController(_ c: Watch, context: Context) { c.look() }
-    final class Watch: UIViewController {
-        private var hidden = false, kept: AnyCancellable?
-        init(_ m: Model) {
-            super.init(nibName: nil, bundle: nil)
-            kept = m.$open.combineLatest(m.guardian.$locked).sink { [weak self] in self?.hidden = $0 || $1; self?.look() }
-        }
-        required init?(coder: NSCoder) { nil }
-        override func didMove(toParent p: UIViewController?) { super.didMove(toParent: p); look() }
-        override func viewDidAppear(_ a: Bool) { super.viewDidAppear(a); look() }
-        func look() { navigationController?.view.accessibilityElementsHidden = hidden }
     }
 }
 
