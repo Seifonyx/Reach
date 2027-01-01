@@ -32,8 +32,9 @@ struct Root: View {
         ZStack {
             Look.back.ignoresSafeArea()
             if model.pc == nil { PairView(model: model) } else {
-                HomeView(model: model)
-                if model.open { DeskView(model: model).background(Color.black.ignoresSafeArea()).transition(.opacity) }
+                // What lies behind something else must not be there for VoiceOver either.
+                HomeView(model: model).accessibilityHidden(model.open || guardian.locked)
+                if model.open { DeskView(model: model).accessibilityHidden(guardian.locked).background(Color.black.ignoresSafeArea()).transition(.opacity) }
                 if guardian.locked { Cover(guardian: guardian).transition(.opacity) }
             }
             if let t = model.toast, !guardian.locked {

@@ -8,10 +8,10 @@ struct SettingsView: View {
     private var older: Bool { if let v = model.status?.version, !v.isEmpty { return v.compare(Model.version, options: .numeric) == .orderedAscending && v.split(separator: ".").prefix(2) != Model.version.split(separator: ".").prefix(2) }; return false }
 
     var body: some View {
-        Form {
+        Form { Group {
             Section("Picture") {
                 Picker("Quality", selection: $model.quality) { Text("Automatic").tag(0); Text("Sharp").tag(1); Text("Data saver").tag(2) }
-            } footer: { Text(model.quality == 1 ? "Always full size. Needs a good connection." : model.quality == 2 ? "A smaller picture, at most about 10 MB a minute." : "As good as the connection allows. From outside at most 60 MB a minute.") }
+            } footer: { Text(model.quality == 1 ? "Always full size. Needs a good connection." : model.quality == 2 ? "A smaller picture, at most about 11 MB a minute." : "As good as the connection allows. From outside at most 60 MB a minute.") }
             Section("Touch") {
                 Picker("One finger", selection: $model.trackpad) { Text("Taps where you tap").tag(false); Text("Moves the pointer").tag(true) }
                 if model.trackpad { speed("Pointer speed", $model.pointerSpeed) }
@@ -29,7 +29,7 @@ struct SettingsView: View {
                 LabeledContent("On the PC", value: model.status?.version ?? "Not connected")
             } footer: { if older { Text("Reach on the PC is older than this app. Some things may not work until it is updated there.") } }
             Section { Button("Remove this PC", role: .destructive) { asks = true } }
-        }
+        }.listRowBackground(Look.raised).listRowSeparatorTint(Look.line) }
         .tint(Look.accent).scrollContentBackground(.hidden).background(Look.back.ignoresSafeArea())
         .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Remove this PC? You'd have to pair again.", isPresented: $asks, titleVisibility: .visible) { Button("Remove", role: .destructive) { model.forget() } }

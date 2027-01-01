@@ -62,7 +62,7 @@ struct HomeView: View {
         case .off: return model.ended ?? "Not connected"
         case .looking, .interrupted: return model.trouble ?? (model.state == .looking ? "Looking for it" : "Connection lost, trying again")
         case .connected:
-            var s = [model.far ? "Connected from outside" : "Connected at home"]
+            var s = [model.far ? "From outside" : "At home"]
             if let b = model.status?.battery { s.append("\(b)%" + (model.status?.charging == true ? ", charging" : " battery")) }
             if model.status?.nobody == true { s = ["Nobody is signed in. Open the screen to sign in."] } else if model.status?.locked == true { s.append("locked") }
             return s.joined(separator: ", ")
