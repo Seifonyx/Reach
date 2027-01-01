@@ -183,7 +183,7 @@ final class DeskController: UIViewController {
         let l = model.link
         func place(_ s: Spot?) -> (x: Int, y: Int)? { s.map { view_.onPicture($0) } }
         for a in acts {
-            if model.demo, a != .held { said.append(String("\(a)".prefix { $0 != "(" })); if said.count > 6 { said.removeFirst() } }
+            if model.demo, a != .held { let n = String("\(a)".prefix { $0 != "(" }); if said.last != n { said.append(n) }; if said.count > 6 { said.removeFirst() } }
             switch a {
             case .click(let b, let at): let p = place(at); l?.button(b, down: true, at: p); l?.button(b, down: false, at: p)
             case .down(let at): l?.button(0, down: true, at: place(at))
