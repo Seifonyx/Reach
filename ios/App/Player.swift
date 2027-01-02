@@ -11,6 +11,9 @@ final class Player {
     private let work = DispatchQueue(label: "decode", qos: .userInteractive)
     private var session: VTDecompressionSession?, format: CMVideoFormatDescription?, sps: [UInt8] = [], pps: [UInt8] = []
     private weak var link: Link?
+    /// Once after each start: there is something to see now. On the main thread.
+    var onFirst: () -> Void = {}
+    private var first = true
     private let lock = NSLock()
     private var waiting = 0, ages: [Int] = [], decodes: [Int] = [], shown = 0, failed = 0
     private(set) var total = 0
@@ -18,8 +21,8 @@ final class Player {
 
     init() { layer.videoGravity = .resize; layer.backgroundColor = UIColor.black.cgColor }
 
-    func start(_ l: Link) { work.async { [self] in link = l } }
-    func stop() { timer?.invalidate(); work.async { [self] in link = nil; close() } }
+    func start(_ l: Link) { work.async { [self] in link = l; first = true } }
+    func stop() { timer?.invalidate(); work.async { [self] in link = nil; close(); layer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil) } }
     func startOver() { work.async { [self] in close() } }
     private func close() { if let session { VTDecompressionSessionInvalidate(session) }; session = nil; format = nil; sps = []; pps = [] }
 
@@ -82,6 +85,7 @@ final class Player {
         let r = layer.sampleBufferRenderer
         if r.status == .failed || r.requiresFlushToResumeDecoding { r.flush() }
         r.enqueue(s)
+        if first { first = false; DispatchQueue.main.async { self.onFirst() } }
     }
 
     func cursorMoved(_ c: CursorPlace) { DispatchQueue.main.async { self.onCursor(c) } }

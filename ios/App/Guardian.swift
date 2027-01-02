@@ -43,10 +43,10 @@ final class Guardian: ObservableObject {
 struct Cover: View {
     @ObservedObject var guardian: Guardian
     var body: some View {
-        VStack(spacing: 22) {
-            Image(systemName: "lock.fill").font(.system(size: 34, weight: .medium)).foregroundStyle(Look.accent)
-            Text("Reach is locked").font(.title3.weight(.semibold))
-            Button { guardian.ask() } label: { Text("Unlock").font(.headline).frame(width: 180, height: 50) }.buttonStyle(.borderedProminent).foregroundStyle(.black).disabled(guardian.busy)
+        VStack(spacing: 20) {
+            Button { guardian.ask() } label: { Image(systemName: "lock.fill").font(.system(size: 30, weight: .medium)).foregroundStyle(Look.accent).frame(width: 92, height: 88) }
+                .buttonStyle(Cap(radius: 18)).disabled(guardian.busy).accessibilityLabel("Unlock").accessibilityIdentifier("Unlock")
+            Text("Press to unlock").font(.system(size: 15)).foregroundStyle(Look.quiet).accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity).background(Look.back.ignoresSafeArea())
         .onAppear { guardian.ask() }

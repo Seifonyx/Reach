@@ -10,7 +10,7 @@ struct CodeField: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UITextField {
         let f = UITextField()
-        f.font = .monospacedSystemFont(ofSize: 24, weight: .medium); f.adjustsFontSizeToFitWidth = true; f.minimumFontSize = 14
+        f.font = .monospacedSystemFont(ofSize: 24, weight: .regular); f.adjustsFontSizeToFitWidth = true; f.minimumFontSize = 14
         f.textColor = .white; f.tintColor = UIColor(Look.accent); f.keyboardAppearance = .dark
         f.attributedPlaceholder = NSAttributedString(string: "XXXX-XXXX-XXXX-XXXX", attributes: [.foregroundColor: UIColor(white: 1, alpha: 0.22)])
         f.autocapitalizationType = .allCharacters; f.autocorrectionType = .no; f.spellCheckingType = .no; f.keyboardType = .asciiCapable

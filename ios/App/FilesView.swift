@@ -100,7 +100,7 @@ struct FileRow: View {
     var body: some View {
         HStack(spacing: 14) {
             Image(systemName: icon).font(.system(size: 19)).foregroundStyle(f.kind == .file ? Look.quiet : Look.accent).frame(width: 28)
-            VStack(alignment: .leading, spacing: 2) { Text(f.name).foregroundStyle(.white).lineLimit(2); if !note.isEmpty { Text(note).font(.caption).foregroundStyle(Look.quiet) } }
+            VStack(alignment: .leading, spacing: 2) { Text(f.name).foregroundStyle(Look.text).lineLimit(2); if !note.isEmpty { Text(note).font(.caption).foregroundStyle(Look.quiet) } }
             Spacer(minLength: 0)
         }.frame(minHeight: 40).contentShape(Rectangle())
     }

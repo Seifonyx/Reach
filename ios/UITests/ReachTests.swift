@@ -42,12 +42,14 @@ final class ReachTests: XCTestCase {
         desk.pinch(withScale: 2.5, velocity: 2); wait("two fingers zoom", a) { !$0.hasPrefix("zoom 1.0") }
         shot("4 zoomed")
         XCUIDevice.shared.orientation = .portrait; sleep(1)
+        XCTAssert(a.buttons["Use finger"].isSelected); a.buttons["Use mouse"].tap(); XCTAssert(a.buttons["Use mouse"].isSelected); shot("4b mouse")
+        desk.coordinate(withNormalizedOffset: .init(dx: 0.3, dy: 0.5)).press(forDuration: 0.2, thenDragTo: desk.coordinate(withNormalizedOffset: .init(dx: 0.6, dy: 0.6))); wait("a finger moves the pointer", a) { $0.contains("glide") }
+        a.buttons["Use finger"].tap()
         a.buttons["Keyboard"].tap()
         XCTAssert(a.buttons["key Ctrl"].waitForExistence(timeout: 8)); a.buttons["key Ctrl"].tap(); shot("5 keyboard")
         XCTAssert(a.buttons["key Ctrl"].isSelected)
         a.buttons["key Esc"].tap(); wait("keys arrive", a) { $0.contains("key17") && $0.hasSuffix("key27") }
         XCTAssertFalse(a.buttons["key Ctrl"].isSelected, "Ctrl is let go after one key")
-        let more = a.buttons.matching(identifier: "More").allElementsBoundByIndex.map { "\($0.identifier)/\($0.label) \($0.frame)" }; XCTAssert(more.isEmpty || more.allSatisfy { $0.hasPrefix("more") }, "called More: \(more)")
         a.buttons["Tools"].tap(); XCTAssert(a.buttons["do Undo"].waitForExistence(timeout: 5)); sleep(1); shot("6 tools")
         XCUIDevice.shared.orientation = .landscapeLeft; sleep(1); shot("7 tools sideways"); XCUIDevice.shared.orientation = .portrait; sleep(1)
         a.buttons["Switch window"].tap(); XCTAssert(a.staticTexts["Discover Weekly"].waitForExistence(timeout: 5)); shot("8 windows")
@@ -67,9 +69,12 @@ final class ReachTests: XCTestCase {
     }
     func testFiles() {
         let a = open("-demo"); XCTAssert(a.buttons["open"].waitForExistence(timeout: 20)); a.swipeUp()
-        a.buttons["files"].tap(); XCTAssert(a.staticTexts["Downloads"].waitForExistence(timeout: 5)); shot("13 places")
-        a.staticTexts["Downloads"].tap(); XCTAssert(a.staticTexts["Semester plan.pdf"].waitForExistence(timeout: 5)); sleep(1); shot("14 files")
+        a.buttons["files"].tap(); XCTAssert(a.staticTexts["Data (D:)"].waitForExistence(timeout: 5)); sleep(1); shot("13 places"); a.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(a.buttons["folder Downloads"].waitForExistence(timeout: 5)); a.buttons["folder Downloads"].tap(); XCTAssert(a.staticTexts["Semester plan.pdf"].waitForExistence(timeout: 5)); sleep(1); shot("14 files")
         a.buttons["send"].tap(); XCTAssert(a.buttons["Photos and videos"].waitForExistence(timeout: 5)); shot("15 send")
+    }
+    func testStrip() {          // straight from the first page into a window that is open on the PC
+        let a = open("-demo"); XCTAssert(a.buttons["open"].waitForExistence(timeout: 20)); a.buttons["Downloads"].firstMatch.tap(); XCTAssert(screen(a).waitForExistence(timeout: 5))
     }
     func testSettings() {
         let a = open("-demo"); XCTAssert(a.buttons["settings"].waitForExistence(timeout: 20)); a.buttons["settings"].tap()

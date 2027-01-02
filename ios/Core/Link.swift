@@ -110,7 +110,8 @@ final class Link {
     /// quality: 0 by itself, 1 sharp, 2 saves data
     /// small: only a look at it, a few times a second. It doesn't wake the PC's screen.
     func want(width: Int = 1920, height: Int = 1080, fps: Int = 60, playing: Bool, small: Bool = false, quality: Int) {
-        lock.lock(); want = small ? (960, 540, 5, playing ? 2 : 0, quality) : (width, height, fps, playing ? 1 : 0, quality); if !playing { frames.startOver() }; let m = wanted; lock.unlock()
+        lock.lock(); let was = want; want = small ? (960, 540, 5, playing ? 2 : 0, quality) : (width, height, fps, playing ? 1 : 0, quality); if !playing { frames.startOver() }; let m = wanted, same = was == want; lock.unlock()
+        if same { return }
         say(m)
     }
     private var wanted: [UInt8] { Writer(Say.want).u16(want.w).u16(want.h).u8(want.fps).u8(want.on).u8(want.quality).bytes }

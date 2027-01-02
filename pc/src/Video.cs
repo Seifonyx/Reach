@@ -35,7 +35,7 @@ namespace Reach {
     // more than a moment's worth, more pictures would only make the queue longer, and every one of them late.
     bool tells; int got; readonly long[] went = new long[256];
     public void Seen(uint f) { if (!tells || (int)(f - (uint)got) > 0) Thread.VolatileWrite(ref got, (int)f); tells = true; }
-    bool Behind(long now) { return Waits(now) > Math.Min(300, Session.Least) + (Session.Far ? 120 : 70); }
+    bool Behind(long now) { return tells && Waits(now) > Math.Min(300, Session.Least) + (Session.Far ? 120 : 70); }
     // For how long the oldest picture that hasn't arrived has been on its way.
     public long Waits(long now) {
       if (!tells) return 0;
@@ -335,18 +335,20 @@ namespace Reach {
 
     // Tests: bars and a moving block whose place says which picture it is.
     byte[] canvas;
+    public static Action<byte[], int> Scene = null;       // tests: paints the canvas in place of the bars, with the number of the picture
     bool Draw() {
       long now = Clock.Ms;
       if (now - drew < 16) return false;
       drew = now;
       bool first = canvas == null;
-      if (first) {
-        canvas = new byte[W * H * 4];
+      if (first) canvas = new byte[W * H * 4];
+      if (Scene != null) Scene(canvas, (int)((now - started) / 16));
+      else if (first) {
         int[] bars = { 0xffffff, 0xffff00, 0x00ffff, 0x00ff00, 0xff00ff, 0xff0000, 0x0000ff, 0x202020 };
         for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { int c = bars[x * 8 / W], p = (y * W + x) * 4; canvas[p] = (byte)c; canvas[p + 1] = (byte)(c >> 8); canvas[p + 2] = (byte)(c >> 16); canvas[p + 3] = 255; }
       }
       int step = (int)((now - started) / 16 % 100);
-      for (int y = H - 200; y < H - 100; y++) for (int x = 0; x < W; x++) {
+      for (int y = H - 200; y < H - 100 && Scene == null; y++) for (int x = 0; x < W; x++) {
         int p = (y * W + x) * 4; byte v = x / 19 == step ? (byte)255 : (byte)0;
         canvas[p] = canvas[p + 1] = canvas[p + 2] = v;
       }

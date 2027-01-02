@@ -13,7 +13,7 @@ struct SettingsView: View {
                 Picker("Quality", selection: $model.quality) { Text("Automatic").tag(0); Text("Sharp").tag(1); Text("Data saver").tag(2) }
             } footer: { Text(model.quality == 1 ? "Always full size. Needs a good connection." : model.quality == 2 ? "A smaller picture, at most about 11 MB a minute." : "As good as the connection allows. From outside at most 60 MB a minute.") }
             Section("Touch") {
-                Picker("One finger", selection: $model.trackpad) { Text("Taps where you tap").tag(false); Text("Moves the pointer").tag(true) }
+                Picker("One finger", selection: $model.trackpad) { Text("Clicks where you tap").tag(false); Text("Moves the pointer").tag(true) }
                 if model.trackpad { speed("Pointer speed", $model.pointerSpeed) }
                 speed("Scrolling speed", $model.wheelSpeed)
                 Toggle("Scroll the other way round", isOn: $model.wheelTurned)
@@ -50,14 +50,14 @@ struct GuideView: View {
     @Environment(\.dismiss) private var dismiss
     private let touch = [("hand.tap", "Tap", "Clicks there. Twice for a double click."), ("hand.point.up.left", "Hold", "Right click. Hold and move to drag."), ("arrow.up.and.down", "Swipe", "Scrolls."),
         ("arrow.up.left.and.arrow.down.right", "Two fingers", "Zoom in and move the picture.")]
-    private let pad = [("cursorarrow", "Slide", "Moves the pointer."), ("hand.tap", "Tap", "Clicks where the pointer is. With two fingers it's a right click."), ("hand.draw", "Tap, then slide", "Drags."), ("arrow.up.and.down", "Two fingers", "Scroll, or spread them to zoom.")]
+    private let pad = [("cursorarrow", "Slide", "Moves the pointer."), ("hand.tap", "Tap", "Clicks where the pointer is. Hold, or use two fingers, for a right click."), ("hand.draw", "Tap, then slide", "Drags."), ("arrow.up.and.down", "Two fingers", "Scroll, or spread them to zoom.")]
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                if whole { Text("Your fingers on the PC").font(.title.weight(.bold)).padding(.top, 34) }
-                group("Touch", "The way Reach starts.", touch)
-                group("Trackpad", "For small things. Change over with the hand button.", pad)
-                if whole { Button { dismiss() } label: { Text("Got it").font(.headline).frame(maxWidth: .infinity).frame(height: 50) }.buttonStyle(.borderedProminent).foregroundStyle(.black).accessibilityIdentifier("got it") }
+                if whole { Text("Your fingers on the PC").font(Look.name(24)).foregroundStyle(Look.text).padding(.top, 34) }
+                group("Finger", "The PC is clicked where you tap.", touch)
+                group("Mouse", "You slide the PC's pointer around. Change over with the arrow at the bottom.", pad)
+                if whole { Button { dismiss() } label: { Text("Got it") }.buttonStyle(Main()).accessibilityIdentifier("got it") }
             }.padding(.horizontal, 22).padding(.vertical, 16).frame(maxWidth: 560).frame(maxWidth: .infinity)
         }
         .background(Look.back.ignoresSafeArea()).tint(Look.accent).preferredColorScheme(.dark)
@@ -65,10 +65,10 @@ struct GuideView: View {
     }
     private func group(_ title: String, _ note: String, _ l: [(String, String, String)]) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) { Text(title).font(.headline); Text(note).font(.subheadline).foregroundStyle(Look.quiet) }
+            VStack(alignment: .leading, spacing: 2) { Text(title).font(Look.name(17)).foregroundStyle(Look.text); Text(note).font(.subheadline).foregroundStyle(Look.quiet) }
             ForEach(l, id: \.1) { i in
                 HStack(alignment: .top, spacing: 16) {
-                    Image(systemName: i.0).font(.system(size: 20)).foregroundStyle(Look.accent).frame(width: 30, height: 24)
+                    Image(systemName: i.0).font(.system(size: 18, weight: .medium)).foregroundStyle(Look.text).frame(width: 30, height: 24)
                     VStack(alignment: .leading, spacing: 2) { Text(i.1).font(.body.weight(.medium)); Text(i.2).font(.subheadline).foregroundStyle(Look.quiet).fixedSize(horizontal: false, vertical: true) }
                 }.accessibilityElement(children: .combine)
             }

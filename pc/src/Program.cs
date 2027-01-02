@@ -156,7 +156,7 @@ namespace Reach {
       Say("State", !there ? "Starting" : off ? "Reach is off" : who != null ? who + " is connected" : phones.Count == 0 ? "No phone paired yet" : "Ready");
       Say("Detail", !there ? "Waiting for Reach's part in Windows." : off ? "No phone can connect until you turn it on." : who != null ? "It can see and control this PC." : phones.Count == 0 ? "Pair your iPhone once. After that it connects by itself."
         : reach.Listening ? "Your phone can connect from home and from anywhere else." : "Your phone can connect at home. From elsewhere it can't right now: this PC has no internet connection.");
-      Get<Ellipse>("Dot").Fill = Paint(off || !there || phones.Count == 0 ? "#6B7280" : who != null ? "#7DB8FF" : "#6FD08C");
+      Get<Ellipse>("Dot").Fill = Paint(off || !there || phones.Count == 0 ? "#6B7280" : who != null ? "#F2AA3D" : "#6FD08C");
       See("End", who != null); See("PairCard", code != null); See("Pair", code == null && !off && there); See("Switch", there && who == null && phones.Count > 0); See("SetUpCard", !reach.Service);
       Get<Button>("Switch").Content = off ? "Turn on" : "Turn off";
       Get<Button>("Pair").Style = (Style)win.Resources[phones.Count == 0 ? "Main" : "Quiet"]; Get<Button>("Pair").Content = phones.Count == 0 ? "Pair an iPhone" : "Pair another iPhone";
@@ -187,7 +187,7 @@ namespace Reach {
       tray.Text = off ? "Reach is off" : who != null ? "Reach: a phone is connected" : "Reach";
       if (who != null) { noteText.Text = who + " is connected"; if (!note.IsVisible) { note.Show(); Place(); } } else note.Hide();
     }
-    static TextBlock Text(string s, bool strong) { var t = new TextBlock(); t.Text = s; t.TextTrimming = TextTrimming.CharacterEllipsis; if (strong) t.FontWeight = FontWeights.SemiBold; else { t.Foreground = Paint("#9EA6B5"); t.FontSize = 12; } return t; }
+    static TextBlock Text(string s, bool strong) { var t = new TextBlock(); t.Text = s; t.TextTrimming = TextTrimming.CharacterEllipsis; if (strong) t.FontWeight = FontWeights.SemiBold; else { t.Foreground = Paint("#A2A5AB"); t.FontSize = 12; } return t; }
 
     // Always on top while someone is connected, and left out of the picture the phone gets.
     Window MakeNote(out TextBlock text) {
@@ -195,10 +195,10 @@ namespace Reach {
       w.WindowStyle = WindowStyle.None; w.AllowsTransparency = true; w.Background = Brushes.Transparent; w.Topmost = true; w.ShowInTaskbar = false; w.ShowActivated = false;
       w.SizeToContent = SizeToContent.WidthAndHeight; w.ResizeMode = ResizeMode.NoResize;
       text = new TextBlock(); text.Foreground = Paint("#F2F4F8"); text.FontSize = 13; text.VerticalAlignment = VerticalAlignment.Center; text.Margin = new Thickness(8, 0, 12, 0);
-      var dot = new Ellipse(); dot.Width = dot.Height = 8; dot.Fill = Paint("#7DB8FF"); dot.VerticalAlignment = VerticalAlignment.Center;
+      var dot = new Ellipse(); dot.Width = dot.Height = 8; dot.Fill = Paint("#F2AA3D"); dot.VerticalAlignment = VerticalAlignment.Center;
       var end = new Button(); end.Content = "Disconnect"; end.Style = (Style)win.Resources["Quiet"]; end.Height = 26; end.FontSize = 12; end.Click += (s, e) => reach.Disconnect();
       var row = new StackPanel(); row.Orientation = Orientation.Horizontal; row.Children.Add(dot); row.Children.Add(text); row.Children.Add(end);
-      var b = new Border(); b.Background = Paint("#F01E2127"); b.CornerRadius = new CornerRadius(0, 0, 12, 12); b.Padding = new Thickness(14, 6, 6, 6); b.Child = row;
+      var b = new Border(); b.Background = Paint("#F0191A1D"); b.CornerRadius = new CornerRadius(0, 0, 12, 12); b.Padding = new Thickness(14, 6, 6, 6); b.Child = row;
       w.Content = b;
       w.SourceInitialized += (s, e) => {
         var h = new WindowInteropHelper(w).Handle;

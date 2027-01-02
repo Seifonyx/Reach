@@ -16,6 +16,11 @@ final class Model: ObservableObject {
     @Published var screen = ScreenInfo()
     @Published var status: PCStatus?
     @Published var numbers = ""
+    /// What to say when it is the connection that is slow.
+    @Published var slow = ""
+    /// There is a picture of the PC's screen to show.
+    @Published var pictured = false
+    @Published var places: [FileItem] = []
     @Published var toast: String?
     @Published var windows: [WindowItem] = []
     @Published var apps: [AppItem] = []
@@ -37,7 +42,7 @@ final class Model: ObservableObject {
     let files: Transfers, icons = Icons()
     private(set) var link: Link?
     let demo = ProcessInfo.processInfo.arguments.contains("-demo")
-    private var meter: Timer?, toasting: DispatchWorkItem?, resting: DispatchWorkItem?, clip: (Int, [UInt8])?
+    private var meter: Timer?, pulse: Timer?, slowAt = Date.distantPast, glances = false, glanceTurn = 0, toasting: DispatchWorkItem?, resting: DispatchWorkItem?, clip: (Int, [UInt8])?
     private var then: (() -> Void)?, widget = Widget()
 
     static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
@@ -72,7 +77,7 @@ final class Model: ObservableObject {
         l.onScreen = { [weak self] s in DispatchQueue.main.async { if self?.link === l { self?.screen = s } } }
         l.onPcEnded = { [weak self] in DispatchQueue.main.async { if self?.link === l { self?.disconnect("The PC ended the connection") } } }
         l.onAddress = { [weak self] a in DispatchQueue.main.async { guard let self, self.pc != nil else { return }; self.pc?.address = a; Kept.pc = self.pc } }
-        l.onStatus = { [weak self] s in DispatchQueue.main.async { guard let self, self.link === l else { return }; if self.status != s { self.status = s; self.face() } } }
+        l.onStatus = { [weak self] s in DispatchQueue.main.async { guard let self, self.link === l else { return }; if self.status != s { let new = self.status?.version != s.version; self.status = s; if new { self.look() }; self.face() } } }
         l.onTrouble = { [weak self] e in DispatchQueue.main.async {
             guard let self, self.link === l else { return }
             switch e {
@@ -87,8 +92,10 @@ final class Model: ObservableObject {
         l.onSound = { [speaker] p in speaker.came(p) }
         l.onFile = { [files] k, d in files.came(k, d) }
         l.onClip = { [weak self] k, d in DispatchQueue.main.async { self?.copied(k, d) } }
+        pictured = false; player.onFirst = { [weak self] in self?.pictured = true }
         look(); wish()
         l.start()
+        pulse = .scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.feel() }
         meter = .scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.measure() }
     }
     private func became(_ s: LinkState, _ l: Link) {
@@ -97,7 +104,7 @@ final class Model: ObservableObject {
         files.link(s == .connected ? l : nil)
         if s == .connected {
             trouble = nil; player.startOver(); speaker.fresh(far: l.far); wish(); l.stats("connected " + l.way + ", version " + Model.version)
-            loadApps(); loadWindows()
+            loadApps(); loadWindows(); loadPlaces(); look()
             let t = then; then = nil; t?()
         } else { status = nil }
         face()
@@ -105,11 +112,20 @@ final class Model: ObservableObject {
     private func measure() {
         guard let link, state == .connected, !rest.resting, open, let n = player.take(seconds: 5) else { return }
         numbers = "\(n.perSecond) pictures a second\n\(n.age) ms behind the PC\n\(link.rtt) ms there and back"
-        link.stats("\(n.perSecond) pictures a second, \(n.age) ms old when shown (95% \(n.worst) ms), decoded in \(n.decode) ms, lost \(link.counters.lostPercent)%, waiting \(link.counters.queue) ms, there and back \(link.rtt) ms, decoder stopped \(n.failed) times" + speaker.report())
+        link.stats("\(n.perSecond) pictures a second, \(n.age) ms old when shown (95% \(n.worst) ms), decoded in \(n.decode) ms, lost \(link.counters.lostPercent)%, waiting \(link.counters.queue) ms, there and back \(link.rtt) ms, decoder stopped \(n.failed) times" + speaker.report()
+            + { let s = link.takeStops(); return s.count == 0 ? "" : ", nothing came \(s.count) times, \(s.longest) ms at most" }() + (trackpad ? ", mouse" : ", finger"))
+    }
+    /// Twice a second: whether the line is what makes it slow.
+    private func feel() {
+        guard let link, open, state == .connected, !rest.resting else { if !slow.isEmpty { slow = "" }; return }
+        let s = link.silence, r = link.rtt
+        if s > 700 { slow = "Nothing comes through right now"; slowAt = Date() }
+        else if r > 220 { slow = "Slow connection, \(r) ms"; slowAt = Date() }
+        else if !slow.isEmpty, Date().timeIntervalSince(slowAt) > 2 { slow = "" }
     }
     func disconnect(_ why: String? = nil) {
         link?.stop(); link = nil; icons.link = nil; files.link(nil)
-        player.stop(); speaker.stop(); meter?.invalidate(); meter = nil
+        player.stop(); speaker.stop(); meter?.invalidate(); meter = nil; pulse?.invalidate(); pulse = nil; slow = ""; pictured = false; screen = ScreenInfo()
         open = false; state = .off; ended = why; numbers = ""; status = nil; windows = []
         UIApplication.shared.isIdleTimerDisabled = false
         face()
@@ -124,15 +140,21 @@ final class Model: ObservableObject {
     func openScreen() {
         if !UserDefaults.standard.bool(forKey: "guided") { guide = true; UserDefaults.standard.set(true, forKey: "guided") }
         open = true
-        if !demo { connect(); look() }
+        if !demo { connect(); look(); _ = player.take(seconds: 1); _ = link?.takeStops() }
     }
     func closeScreen() { open = false; numbers = ""; look() }
     /// Tells the PC whether anybody looks, and how good the picture should be.
     private func look() {
-        let on = open && !rest.resting && !guardian.locked
-        link?.want(playing: on, quality: quality)
+        let able = !rest.resting && !guardian.locked, on = open && able
+        // The first page shows the screen small. A PC with 1.0 doesn't know that and would light up its screen for it.
+        let small = !open && able && glances && (status?.version ?? "").compare("1.1", options: .numeric) != .orderedAscending && status != nil
+        glanceTurn += 1; let turn = glanceTurn
+        link?.want(playing: on || small, small: small, quality: quality)
+        // Mobile data costs: from outside one look, and then it stands still.
+        if small, far { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in guard let self, self.glanceTurn == turn else { return }; self.link?.want(playing: false, quality: self.quality) } }
         UIApplication.shared.isIdleTimerDisabled = on
     }
+    func glance(_ on: Bool) { glances = on; if !demo { look() } }
     private func wish() {
         let on = sound && !rest.resting && !guardian.locked
         if !on { speaker.quiet() }
@@ -146,7 +168,7 @@ final class Model: ObservableObject {
         look(); wish()
         guard !r else { return }
         if dropped { dropped = false; connect() }
-        _ = player.take(seconds: 1); if open { link?.pictureBroken() }      // iOS may have thrown away what was on the screen
+        _ = player.take(seconds: 1); if open || glances { link?.pictureBroken() }      // iOS may have thrown away what was on the screen
         if !guardian.locked { pasteKept() }
     }
     private var dropped = false
@@ -181,6 +203,8 @@ final class Model: ObservableObject {
     func press(_ keys: [Int]) { for k in keys { link?.key(k, down: true) }; for k in keys.reversed() { link?.key(k, down: false) } }
 
     func loadWindows() { guard link != nil else { return }; ask(.windows) { [weak self] a in if a.ok { self?.windows = WindowItem.list(a.body) } } }
+    /// The folders on the first page.
+    private func loadPlaces() { list("") { [weak self] l, _ in if let l { self?.places = Array(l.filter { $0.kind == .folder }.prefix(4)) } } }
     func show(_ w: WindowItem) { ask(.windowShow, Writer().u32(w.id).bytes); openScreen() }
     func close(_ w: WindowItem) { ask(.windowClose, Writer().u32(w.id).bytes) { [weak self] _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self?.loadWindows() } } }
 
@@ -269,7 +293,7 @@ final class Model: ObservableObject {
     private func show() {
         pc = PC(key: [], name: "STUDY-PC", address: 0); state = .connected
         screen = ScreenInfo(width: 1920, height: 1080, videoWidth: 1920, videoHeight: 1080)
-        status = Demo.status; apps = Demo.apps; pinned = Demo.apps.prefix(8).map(\.id); recent = []; windows = Demo.windows
+        status = Demo.status; apps = Demo.apps; pinned = Demo.apps.prefix(8).map(\.id); recent = []; windows = Demo.windows; pictured = true; icons.demo(Demo.apps.map(\.id) + Demo.windows.map { "w\($0.id)" }); places = Array(Demo.files("").prefix(4))
         UserDefaults.standard.set(true, forKey: "guided")
         open = ProcessInfo.processInfo.arguments.contains("-screen")
         if ProcessInfo.processInfo.arguments.contains("-locked") { guardian.demo() }

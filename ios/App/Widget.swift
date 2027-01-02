@@ -9,7 +9,7 @@ struct Widget {
         let at = Date().formatted(date: .omitted, time: .shortened)
         var text = state == .connected ? "Online" : "Tap to connect", note = ""
         if state == .connected { if s?.locked == true { text = "Locked" }; if let b = s?.battery { text += ", \(b)%" + (s?.charging == true ? " charging" : "") }; note = "Seen at \(at)" }
-        let face: [String: Any] = ["title": pc.name, "text": text, "note": note, "icon": "desktopcomputer", "color": "#2b3a52", "tap": "url:reach://screen",
+        let face: [String: Any] = ["title": pc.name, "text": text, "note": note, "icon": "desktopcomputer", "color": "#26282c", "tap": "url:reach://screen",
             "buttons": [["title": "Screen", "icon": "display", "action": "url:reach://screen"], ["title": "Lock", "icon": "lock.fill", "action": "url:reach://lock"]]]
         guard let d = try? JSONSerialization.data(withJSONObject: face, options: .sortedKeys), d != last else { return }
         last = d

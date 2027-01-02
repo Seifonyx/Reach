@@ -25,6 +25,7 @@ namespace Reach {
       if (a.Length > 0 && a[0] == "input") return Pointer();
       if (a.Length > 0 && a[0] == "look") return Look();
       if (a.Length > 1 && a[0] == "aac") return Song(a[1]);
+      if (a.Length > 1 && a[0] == "film") return Film(a[1]);
       if (a.Length > 1 && a[0] == "serve") { Pipe.Busy = a.Length > 2 && a[2] == "busy"; return Serve(a[1], a.Length > 2 && a[2] == "end"); }
       Crypto(); Wires(); Reliables(); Paces(); Codes(); Stores(); Shakes(); Cursors(); Meets(); Bulks(); Filed(); Lines(); Sounds(); Visits();
       Console.WriteLine("PC checks: " + right + " of " + all + " right -- " + (right == all ? "PASS" : "FAIL"));
@@ -310,6 +311,38 @@ namespace Reach {
       Console.WriteLine("encoding: middle {0} ms, 95% {1} ms, longest {2} ms", times[times.Count / 2], times[times.Count * 95 / 100], times[times.Count - 1]);
       Console.WriteLine("from the screen's change to ready to send: middle {0} ms, 95% {1} ms", all_[all_.Count / 2], all_[all_.Count * 95 / 100]);
       return 0;
+    }
+
+    // "film <file>": ios/App/sample.h264, a made-up desktop for the app's screenshots and tests, from the real encoder.
+    static int Film(string file) {
+      var b = new System.Drawing.Bitmap(1920, 1080, System.Drawing.Imaging.PixelFormat.Format32bppRgb); var g = System.Drawing.Graphics.FromImage(b);
+      g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+      Func<string, System.Drawing.Brush> c = h => new System.Drawing.SolidBrush(System.Drawing.ColorTranslator.FromHtml(h));
+      Func<float, bool, System.Drawing.Font> font = (s, bold) => new System.Drawing.Font("Segoe UI", s, bold ? System.Drawing.FontStyle.Bold : 0, System.Drawing.GraphicsUnit.Pixel);
+      // dusk over hills
+      using (var sky = new System.Drawing.Drawing2D.LinearGradientBrush(new System.Drawing.Point(0, 0), new System.Drawing.Point(0, 1080), System.Drawing.ColorTranslator.FromHtml("#1d3b53"), System.Drawing.ColorTranslator.FromHtml("#e39a62"))) g.FillRectangle(sky, 0, 0, 1920, 1080);
+      g.FillEllipse(c("#ffe0ae"), 1420, 470, 130, 130);
+      string[] hill = { "#8a6a6c", "#5a5363", "#333d50", "#1b2738" };
+      for (int i = 0; i < 4; i++) { var p = new List<System.Drawing.PointF>(); p.Add(new System.Drawing.PointF(0, 1080)); for (int x = 0; x <= 1920; x += 16) p.Add(new System.Drawing.PointF(x, (float)(600 + i * 95 + Math.Sin(x / (310.0 - i * 40) + i * 2) * (80 - i * 12) + Math.Sin(x / 97.0 + i) * 16))); p.Add(new System.Drawing.PointF(1920, 1080)); g.FillPolygon(c(hill[i]), p.ToArray()); }
+      Action<int, int, int, int, string, string> window = (x, y, w, h, title, back) => {
+        g.FillRectangle(new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(70, 0, 0, 0)), x + 8, y + 12, w, h); g.FillRectangle(c(back), x, y, w, h); g.FillRectangle(c("#20242c"), x, y, w, 44); g.DrawString(title, font(17, false), c("#dfe3ea"), x + 16, y + 11);
+        g.DrawString("\u2013     \u25a1     \u00d7", font(18, false), c("#aab0bb"), x + w - 118, y + 9);
+      };
+      window(980, 130, 780, 560, "Titration", "#f7f8fa");
+      for (int i = 1; i < 11; i++) { g.FillRectangle(c("#dfe3e8"), 980, 174 + i * 44, 360, 1); if (i < 4) g.FillRectangle(c("#dfe3e8"), 980 + i * 120, 174, 1, 516); }
+      for (int i = 0; i < 11; i++) { g.DrawString((i * 2.5).ToString("0.0"), font(18, false), c("#39424e"), 1000, 184 + i * 44); g.DrawString((2.9 + 8.2 / (1 + Math.Exp(6 - i * 1.1))).ToString("0.00"), font(18, false), c("#39424e"), 1120, 184 + i * 44); }
+      var curve = new List<System.Drawing.PointF>(); for (int x = 0; x <= 340; x += 4) curve.Add(new System.Drawing.PointF(1380 + x, (float)(620 - 380 / (1 + Math.Exp((170 - x) / 22.0))))); g.DrawLines(new System.Drawing.Pen(System.Drawing.ColorTranslator.FromHtml("#d9773c"), 5), curve.ToArray());
+      window(150, 210, 900, 660, "Chemistry notes", "#fbfbf9");
+      g.DrawString("Acids and bases", font(38, true), c("#20242c"), 196, 286);
+      string[] l = { "A strong acid gives up all of its protons in water.", "A weak acid keeps some: its Ka says how many.", "", "pH = \u2212log [H\u2083O\u207a]", "", "At the half-way point of a titration", "the pH is the same as the pKa of the acid.", "", "For Monday: page 212, exercises 4 to 9" };
+      for (int i = 0; i < l.Length; i++) g.DrawString(l[i], font(25, i == 3), c("#353c47"), 196, 364 + i * 46);
+      g.FillRectangle(c("#171b22"), 0, 1020, 1920, 60); string[] icon = { "#4f9bd9", "#d9773c", "#5bb58a", "#c9ced6", "#b65a78" };
+      for (int i = 0; i < 5; i++) { g.FillRectangle(c(icon[i]), 812 + i * 62, 1033, 32, 32); if (i < 3) g.FillRectangle(c("#e9ecf0"), 820 + i * 62, 1073, 16, 3); }
+      g.DrawString("18:42", font(18, false), c("#e9ecf0"), 1840, 1037); g.Flush();
+      var bits = b.LockBits(new System.Drawing.Rectangle(0, 0, 1920, 1080), System.Drawing.Imaging.ImageLockMode.ReadOnly, b.PixelFormat); var still = new byte[1920 * 1080 * 4]; System.Runtime.InteropServices.Marshal.Copy(bits.Scan0, still, 0, still.Length); b.UnlockBits(bits);
+      // The caret blinks, so the film is never quite still.
+      Pipe.Scene = (canvas, n) => { Buffer.BlockCopy(still, 0, canvas, 0, still.Length); if (n / 30 % 2 == 0) for (int y = 738; y < 768; y++) for (int x = 655; x < 658; x++) { int p = (y * 1920 + x) * 4; canvas[p] = canvas[p + 1] = canvas[p + 2] = 30; } };
+      return Bench(false, file, 2000);
     }
 
     // Sends the pointer to where it is already: proves that Windows takes the input and that places are exact.

@@ -31,6 +31,17 @@ final class Icons: ObservableObject {
         } }
         next()
     }
+    /// Screenshots: coloured tiles in place of a real PC's icons.
+    func demo(_ keys: [String]) {
+        for (i, k) in keys.enumerated() {
+            let c = UIColor(hue: CGFloat(i * 5 % 12) / 12, saturation: 0.62, brightness: 0.82, alpha: 1)
+            got[k] = UIGraphicsImageRenderer(size: CGSize(width: 96, height: 96)).image { _ in
+                c.setFill(); UIBezierPath(roundedRect: CGRect(x: 4, y: 4, width: 88, height: 88), cornerRadius: 20).fill()
+                UIColor.white.withAlphaComponent(0.92).setFill()
+                switch i % 3 { case 0: UIBezierPath(ovalIn: CGRect(x: 28, y: 28, width: 40, height: 40)).fill(); case 1: UIBezierPath(roundedRect: CGRect(x: 26, y: 30, width: 44, height: 36), cornerRadius: 6).fill(); default: for y in [30, 44, 58] { UIBezierPath(roundedRect: CGRect(x: 26, y: y, width: y == 58 ? 28 : 44, height: 7), cornerRadius: 3).fill() } }
+            }
+        }
+    }
     func forget() { got = [:]; try? FileManager.default.removeItem(at: folder) }
 }
 
@@ -48,8 +59,9 @@ struct AppIcon: View {
 struct WindowIcon: View {
     @ObservedObject var icons: Icons
     let window: WindowItem
+    var size = 30.0
     var body: some View {
         Group { if let i = icons.image(window: window.id) { Image(uiImage: i).resizable().interpolation(.high).scaledToFit() } else { Image(systemName: "macwindow").foregroundStyle(Look.quiet) } }
-            .frame(width: 30, height: 30).onAppear { icons.need(window: window.id) }.accessibilityHidden(true)
+            .frame(width: size, height: size).onAppear { icons.need(window: window.id) }.accessibilityHidden(true)
     }
 }

@@ -1,29 +1,29 @@
 import SwiftUI
 
-/// The PC at a glance, and everything that needs no look at its screen.
+/// The PC on its desk: its screen, what is open on it, and the keys that need no look at it.
 struct HomeView: View {
     @ObservedObject var model: Model
     @State private var asks: Power?
-    @State private var removes = false
-    @State private var volume = 0.0
-    @State private var sliding = false
     private var there: Bool { model.state == .connected }
     private var person: Bool { there && model.status?.nobody != true }
+    private let four = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    computer
-                    if person { sound; quick; more; apps } else if there { quick }
+                VStack(alignment: .leading, spacing: 28) {
+                    VStack(alignment: .leading, spacing: 16) { head; monitor; if there { keys } }
+                    if person { apps; files; clipboard }
                 }
-                .padding(.horizontal, 16).padding(.bottom, 32).frame(maxWidth: 560).frame(maxWidth: .infinity)
+                .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 32).frame(maxWidth: 560).frame(maxWidth: .infinity)
             }
             .background(Look.back.ignoresSafeArea())
-            .navigationTitle("Reach")
+            .overlay(alignment: .top) { Look.back.frame(height: 0).ignoresSafeArea(edges: .top) }       // nothing runs under the clock
+            .toolbar(.hidden, for: .navigationBar)
             .background { if model.demo { Color.clear.accessibilityElement().accessibilityIdentifier("sound check").accessibilityValue(model.heard) } }
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { NavigationLink { SettingsView(model: model) } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings").accessibilityIdentifier("settings") } }
-            .refreshable { model.loadWindows(); model.loadApps() }
+            .refreshable { model.loadWindows(); model.loadApps(); model.glance(true) }
+            .onAppear { model.glance(true); model.loadWindows() }.onDisappear { model.glance(false) }
+            .onChange(of: model.status?.front) { model.loadWindows() }
         }
         .confirmationDialog(question, isPresented: Binding(get: { asks != nil }, set: { if !$0 { asks = nil } }), titleVisibility: .visible, presenting: asks) { p in
             Button(name(p), role: p == .sleep ? nil : .destructive) { model.power(p) }
@@ -32,116 +32,141 @@ struct HomeView: View {
     private var question: String { switch asks { case .sleep: "Put the PC to sleep?"; case .restart: "Restart the PC?"; default: "Shut the PC down?" } }
     private func name(_ p: Power) -> String { switch p { case .sleep: "Sleep"; case .restart: "Restart"; default: "Shut down" } }
 
-    // MARK: the PC
-
-    private var computer: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .top, spacing: 14) {
-                Image(systemName: "desktopcomputer").font(.system(size: 26)).foregroundStyle(there ? Look.accent : Look.quiet).frame(width: 36)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(model.pc?.name ?? "").font(.title3.weight(.semibold)).lineLimit(1)
-                    Text(line).font(.subheadline).foregroundStyle(Look.quiet).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("state")
-                    if person, let f = model.status?.front, !f.isEmpty { Text(f).font(.subheadline).foregroundStyle(Look.quiet).lineLimit(1) }
-                }
-                Spacer(minLength: 0)
-                if model.state != .off {
-                    Menu { Button("Disconnect", systemImage: "xmark") { model.disconnect() } } label: { Image(systemName: "ellipsis").font(.system(size: 17, weight: .medium)).frame(width: 44, height: 32, alignment: .topTrailing).contentShape(Rectangle()) }.foregroundStyle(Look.quiet).accessibilityLabel("More")
+    private var head: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(model.pc?.name ?? "").font(Look.name(22)).foregroundStyle(Look.text).lineLimit(1).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
+                HStack(spacing: 8) {
+                    Circle().fill(there ? Look.good : model.state == .off ? Look.quiet.opacity(0.5) : Look.accent).frame(width: 7, height: 7)
+                    Text(line).font(.system(size: 14)).monospacedDigit().foregroundStyle(Look.quiet).accessibilityIdentifier("state")
                 }
             }
-            if model.state == .off || there {
-                Button { if there { model.openScreen() } else { model.connect() } } label: { Text(there ? "Open screen" : "Connect").font(.headline).frame(maxWidth: .infinity).frame(height: 50) }
-                    .buttonStyle(.borderedProminent).foregroundStyle(.black).accessibilityIdentifier("open")
-            } else {
-                HStack(spacing: 12) { ProgressView().tint(.white); Text("It opens as soon as the PC answers").font(.subheadline).foregroundStyle(Look.quiet) }.frame(height: 50)
-            }
+            Spacer(minLength: 0)
+            NavigationLink { SettingsView(model: model) } label: { Image(systemName: "gearshape").font(.system(size: 18, weight: .medium)).foregroundStyle(Look.quiet).frame(width: 44, height: 44, alignment: .topTrailing).contentShape(Rectangle()) }
+                .padding(.top, 4).accessibilityLabel("Settings").accessibilityIdentifier("settings")
         }
-        .padding(18).card()
     }
     private var line: String {
         switch model.state {
-        case .off: return model.ended ?? "Not connected"
-        case .looking, .interrupted: return model.trouble ?? (model.state == .looking ? "Looking for it" : "Connection lost, trying again")
+        case .off: return "Not connected"
+        case .looking: return "Connecting"
+        case .interrupted: return "Connection lost"
         case .connected:
             var s = [model.far ? "From outside" : "At home"]
-            if let b = model.status?.battery { s.append("\(b)%" + (model.status?.charging == true ? ", charging" : " battery")) }
-            if model.status?.nobody == true { s = ["Nobody is signed in. Open the screen to sign in."] } else if model.status?.locked == true { s.append("locked") }
+            if let b = model.status?.battery { s.append("\(b)%" + (model.status?.charging == true ? " and charging" : "")) }
+            if model.status?.nobody == true { s.append("nobody signed in") } else if model.status?.locked == true { s.append("locked") }
             return s.joined(separator: ", ")
         }
     }
 
-    // MARK: sound
+    // MARK: the monitor
 
-    private var sound: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                Button { model.mute() } label: { Image(systemName: model.status?.muted == true ? "speaker.slash.fill" : "speaker.wave.2.fill").frame(width: 44, height: 44) }
-                    .foregroundStyle(model.status?.muted == true ? Look.accent : .white).accessibilityLabel(model.status?.muted == true ? "Sound on" : "Mute the PC")
-                Slider(value: $volume, in: 0...100, step: 1) { on in sliding = on; if !on { model.volume(Int(volume)) } }.accessibilityLabel("The PC's volume").accessibilityIdentifier("volume")
-                Text("\(Int(volume))").font(.subheadline.monospacedDigit()).foregroundStyle(Look.quiet).frame(width: 32, alignment: .trailing)
-            }
-            HStack(spacing: 36) {
-                key("backward.fill", "Previous", 177); key("playpause.fill", "Play or pause", 179); key("forward.fill", "Next", 176)
-            }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 10).card()
-        .onAppear { volume = Double(model.status?.volume ?? 0) }
-        .onChange(of: model.status?.volume) { _, v in if !sliding, let v { volume = Double(v) } }
-    }
-    private func key(_ icon: String, _ name: String, _ vk: Int) -> some View {
-        Button { model.media(vk) } label: { Image(systemName: icon).font(.system(size: 20)).frame(width: 52, height: 44) }.foregroundStyle(.white).accessibilityLabel(name)
-    }
-
-    // MARK: power
-
-    private var quick: some View {
-        HStack(spacing: 10) {
-            if person { tile("lock.fill", "Lock") { model.power(.lock) }; tile("display", "Screen off") { model.power(.screenOff) } }
-            tile("moon.fill", "Sleep") { asks = .sleep }
-            Menu { Button("Restart", systemImage: "arrow.clockwise") { asks = .restart }; Button("Shut down", systemImage: "power", role: .destructive) { asks = .shutDown } } label: { face("power", "Power") }.buttonStyle(Press()).accessibilityIdentifier("power")
-        }
-    }
-    private func tile(_ icon: String, _ name: String, _ act: @escaping () -> Void) -> some View { Button(action: act) { face(icon, name) }.buttonStyle(Press()).accessibilityIdentifier(name) }
-    private func face(_ icon: String, _ name: String) -> some View {
-        VStack(spacing: 8) { Image(systemName: icon).font(.system(size: 19, weight: .medium)).frame(height: 22); Text(name).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8) }
-            .foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 74).card()
-    }
-
-    // MARK: files, windows, clipboard
-
-    private var more: some View {
+    private var monitor: some View {
         VStack(spacing: 0) {
-            NavigationLink { FilesView(model: model, path: "", title: "Files") } label: { row("folder.fill", "Files", busy) }.accessibilityIdentifier("files")
-            Divider().overlay(Look.line).padding(.leading, 52)
-            NavigationLink { WindowsView(model: model) } label: { row("macwindow.on.rectangle", "Open windows", model.windows.isEmpty ? "" : "\(model.windows.count)") }.accessibilityIdentifier("windows")
-            Divider().overlay(Look.line).padding(.leading, 52)
-            Menu {
-                Button("Send this iPhone's to the PC", systemImage: "arrow.up.doc") { model.sendClip() }
-                Button("Get the PC's", systemImage: "arrow.down.doc") { model.fetchClip() }
-            } label: { row("doc.on.clipboard.fill", "Clipboard", model.share ? "Shared" : "") }.accessibilityIdentifier("clipboard")
+            ZStack {
+                Look.well
+                Glass(player: model.player).opacity(there && model.pictured ? 1 : 0)
+                if !there || !model.pictured { sign }
+            }
+            .aspectRatio(model.screen.width > 0 && model.screen.height > 0 ? Double(model.screen.width) / Double(model.screen.height) : 16 / 9, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle()).onTapGesture { if there { model.openScreen() } }
+            .accessibilityElement(children: there ? .ignore : .contain).accessibilityLabel("The PC's screen")
+            if there { taskbar } else { Color.clear.frame(height: 8) }
         }
-        .buttonStyle(Press()).card()
+        .padding([.horizontal, .top], 8).background(Look.raised, in: RoundedRectangle(cornerRadius: 18)).overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Look.line))
     }
+    /// What the monitor says while it has no picture.
+    private var sign: some View {
+        VStack(spacing: 12) {
+            switch model.state {
+            case .off:
+                Text("No signal").font(Look.name(17)).foregroundStyle(Look.text)
+                if let e = model.ended { Text(e).font(.system(size: 14)).foregroundStyle(Look.quiet).multilineTextAlignment(.center) }
+                Button("Connect") { model.connect() }.buttonStyle(Main(wide: false)).accessibilityIdentifier("open")
+            case .connected: Text("Tap to open").font(.system(size: 14)).foregroundStyle(Look.quiet)
+            default:
+                ProgressView().tint(Look.quiet)
+                Text(model.trouble ?? (model.state == .interrupted ? "Trying again" : "Looking for your PC")).font(.system(size: 14)).foregroundStyle(Look.quiet).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                Button("Stop") { model.disconnect() }.font(.system(size: 14, weight: .medium)).foregroundStyle(Look.text).frame(minWidth: 60, minHeight: 32)
+            }
+        }.padding(16)
+    }
+    /// The windows that are really open there, the one in front marked as Windows marks it.
+    private var taskbar: some View {
+        HStack(spacing: 8) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 2) {
+                    ForEach(model.windows) { w in
+                        Button { model.show(w) } label: {
+                            WindowIcon(icons: model.icons, window: w, size: 26).opacity(w.small ? 0.45 : 1).frame(width: 42, height: 44)
+                                .overlay(alignment: .bottom) { Capsule().fill(w.front ? Look.accent : Look.quiet.opacity(0.35)).frame(width: w.front ? 16 : 5, height: 3).padding(.bottom, 2) }
+                        }
+                        .buttonStyle(Press()).accessibilityLabel(w.title).accessibilityValue(w.front ? "In front" : "")
+                        .contextMenu { Text(w.title); Button("Close window", systemImage: "xmark", role: .destructive) { model.close(w) } }
+                    }
+                    if model.windows.isEmpty { Text(person ? "Nothing open" : "Sign in on its screen").font(.system(size: 14)).foregroundStyle(Look.quiet).padding(.leading, 6) }
+                }
+            }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            Button { model.openScreen() } label: { Text("Open") }.buttonStyle(Main(wide: false)).accessibilityLabel("Open the screen").accessibilityIdentifier("open")
+        }.padding(.leading, 2).frame(height: 58)
+    }
+
+    // MARK: the keys
+
+    private var keys: some View {
+        VStack(spacing: 10) {
+            if person {
+                Fader(value: model.status?.volume ?? 0, muted: model.status?.muted == true) { model.volume($0) }
+                LazyVGrid(columns: four, spacing: 8) {
+                    key("backward.fill", "Back") { model.media(177) }
+                    key("playpause.fill", "Play") { model.media(179) }
+                    key("forward.fill", "Next") { model.media(176) }
+                    Button { model.mute() } label: { Legend(icon: "speaker.slash.fill", name: "Mute") }.buttonStyle(Cap(lit: model.status?.muted == true)).accessibilityIdentifier("Mute")
+                    key("lock.fill", "Lock") { model.power(.lock) }
+                    key("display", "Screen off") { model.power(.screenOff) }
+                    key("moon.fill", "Sleep") { asks = .sleep }
+                    power
+                }
+            } else { LazyVGrid(columns: four, spacing: 8) { key("moon.fill", "Sleep") { asks = .sleep }; power } }
+        }
+    }
+    private func key(_ icon: String, _ name: String, _ act: @escaping () -> Void) -> some View { Button(action: act) { Legend(icon: icon, name: name) }.buttonStyle(Cap()).accessibilityIdentifier(name) }
+    private var power: some View {
+        Menu {
+            Button("Disconnect this iPhone", systemImage: "iphone.slash") { model.disconnect() }
+            Divider()
+            Button("Restart", systemImage: "arrow.clockwise") { asks = .restart }; Button("Shut down", systemImage: "power", role: .destructive) { asks = .shutDown }
+        } label: { Legend(icon: "power", name: "Power") }.buttonStyle(Cap()).accessibilityIdentifier("power")
+    }
+
+    // MARK: apps, files, clipboard
+
+    private var apps: some View {
+        Part(title: "Apps and games") { NavigationLink("All") { AppsView(model: model) }.frame(minWidth: 44, minHeight: 28, alignment: .trailing).accessibilityIdentifier("all apps") } content: {
+            if model.favourites.isEmpty { Text("What you start stands here next time.").font(.system(size: 15)).foregroundStyle(Look.quiet) }
+            else { AppGrid(model: model, apps: model.favourites) }
+        }
+    }
+    private var files: some View {
+        Part(title: "Files") { NavigationLink(busy.isEmpty ? "All" : busy) { FilesView(model: model, path: "", title: "Files") }.monospacedDigit().frame(minWidth: 44, minHeight: 28, alignment: .trailing).accessibilityIdentifier("files") } content: {
+            LazyVGrid(columns: four, spacing: 8) {
+                ForEach(model.places) { f in NavigationLink { FilesView(model: model, path: f.path, title: f.name) } label: { Legend(icon: Self.sign(f.name), name: f.name) }.buttonStyle(Cap()).accessibilityIdentifier("folder \(f.name)") }
+            }
+        }
+    }
+    private static func sign(_ n: String) -> String { switch n { case "Desktop": "menubar.dock.rectangle"; case "Downloads": "arrow.down.to.line"; case "Documents": "doc.text"; case "Pictures": "photo"; case "Videos": "film"; case "Music": "music.note"; default: "folder" } }
     private var busy: String {
         guard let t = model.transfers.first(where: { $0.state == .running }) else { return "" }
         return (t.incoming ? "Getting" : "Sending") + (t.size > 0 ? " \(t.done * 100 / t.size)%" : "")
     }
-    private func row(_ icon: String, _ name: String, _ note: String) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: icon).font(.system(size: 17)).foregroundStyle(Look.accent).frame(width: 24)
-            Text(name); Spacer()
-            Text(note).font(.subheadline.monospacedDigit()).foregroundStyle(Look.quiet)
-            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Look.quiet.opacity(0.7))
-        }.foregroundStyle(.white).padding(.horizontal, 14).frame(height: 54).contentShape(Rectangle())
-    }
-
-    // MARK: apps
-
-    private var apps: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack { Text("Apps and games").font(.headline); Spacer(); NavigationLink("All") { AppsView(model: model) }.font(.subheadline.weight(.medium)).frame(minWidth: 44, minHeight: 32, alignment: .trailing).accessibilityIdentifier("all apps") }
-            if model.favourites.isEmpty { Text("What you start stands here next time.").font(.subheadline).foregroundStyle(Look.quiet) }
-            else { AppGrid(model: model, apps: model.favourites) }
-        }.padding(16).card()
+    private var clipboard: some View {
+        Part(title: "Clipboard") { Text(model.share ? "Shared by itself" : "") } content: {
+            HStack(spacing: 8) {
+                Button { model.sendClip() } label: { Label("Send to PC", systemImage: "arrow.up").font(.system(size: 15, weight: .medium)).frame(maxWidth: .infinity).frame(height: 48) }.buttonStyle(Cap()).accessibilityIdentifier("send clipboard")
+                Button { model.fetchClip() } label: { Label("Get from PC", systemImage: "arrow.down").font(.system(size: 15, weight: .medium)).frame(maxWidth: .infinity).frame(height: 48) }.buttonStyle(Cap()).accessibilityIdentifier("get clipboard")
+            }
+        }
     }
 }
 
@@ -152,7 +177,7 @@ struct AppGrid: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 70, maximum: 110), spacing: 8, alignment: .top)], spacing: 18) {
             ForEach(apps) { a in
                 Button { model.start(a) } label: {
-                    VStack(spacing: 7) { AppIcon(icons: model.icons, app: a); Text(a.name).font(.caption).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.center) }.frame(maxWidth: .infinity).contentShape(Rectangle())
+                    VStack(spacing: 7) { AppIcon(icons: model.icons, app: a); Text(a.name).font(.system(size: 12)).foregroundStyle(Look.text).lineLimit(2).multilineTextAlignment(.center) }.frame(maxWidth: .infinity).contentShape(Rectangle())
                 }
                 .buttonStyle(Press()).accessibilityLabel(a.name)
                 .contextMenu {
@@ -192,7 +217,7 @@ struct WindowsView: View {
                         VStack(alignment: .leading, spacing: 2) { Text(w.title).lineLimit(1); if !w.app.isEmpty, w.app != w.title { Text(w.app).font(.subheadline).foregroundStyle(Look.quiet).lineLimit(1) } }
                         Spacer(minLength: 0)
                         if w.front { Text("In front").font(.caption.weight(.medium)).foregroundStyle(Look.accent) }
-                    }.foregroundStyle(w.small ? Look.quiet : .white).contentShape(Rectangle())
+                    }.foregroundStyle(w.small ? Look.quiet : Look.text).contentShape(Rectangle())
                 }
                 .swipeActions { Button("Close", role: .destructive) { model.close(w) } }
             }.listRowBackground(Look.raised).listRowSeparatorTint(Look.line)
@@ -202,15 +227,4 @@ struct WindowsView: View {
         .navigationTitle("Open windows").navigationBarTitleDisplayMode(.inline)
         .onAppear { model.loadWindows() }.refreshable { model.loadWindows() }
     }
-}
-
-// MARK: pieces used everywhere
-
-extension View {
-    func card() -> some View { background(Look.raised, in: RoundedRectangle(cornerRadius: 18)) }
-}
-struct Press: ButtonStyle { func makeBody(configuration c: Configuration) -> some View { c.label.opacity(c.isPressed ? 0.55 : 1) } }
-struct Nothing: View {
-    let icon: String, text: String
-    var body: some View { VStack(spacing: 14) { Image(systemName: icon).font(.system(size: 30)); Text(text).font(.subheadline).multilineTextAlignment(.center) }.foregroundStyle(Look.quiet).padding(40).frame(maxWidth: .infinity) }
 }

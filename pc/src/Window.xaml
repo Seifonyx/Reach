@@ -1,9 +1,9 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Reach" Width="440" SizeToContent="Height" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen"
-        Background="#121418" Foreground="#F2F4F8" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+        Background="#101113" Foreground="#F2F4F8" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
   <Window.Resources>
     <Style x:Key="Main" TargetType="Button">
-      <Setter Property="Foreground" Value="#0D1016"/><Setter Property="Background" Value="#7DB8FF"/><Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="#0D1016"/><Setter Property="Background" Value="#ECEDEE"/><Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="Height" Value="42"/><Setter Property="Cursor" Value="Hand"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
         <Border x:Name="b" Background="{TemplateBinding Background}" CornerRadius="10" BorderThickness="2" BorderBrush="Transparent">
@@ -15,14 +15,14 @@
         </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
     </Style>
     <Style x:Key="Quiet" TargetType="Button" BasedOn="{StaticResource Main}">
-      <Setter Property="Background" Value="#2A2F39"/><Setter Property="Foreground" Value="#F2F4F8"/><Setter Property="FontWeight" Value="Normal"/><Setter Property="Height" Value="34"/>
+      <Setter Property="Background" Value="#282A2E"/><Setter Property="Foreground" Value="#F2F4F8"/><Setter Property="FontWeight" Value="Normal"/><Setter Property="Height" Value="34"/>
     </Style>
-    <Style x:Key="Card" TargetType="Border"><Setter Property="Background" Value="#1E2127"/><Setter Property="CornerRadius" Value="14"/><Setter Property="Padding" Value="18"/><Setter Property="Margin" Value="0,0,0,12"/></Style>
+    <Style x:Key="Card" TargetType="Border"><Setter Property="Background" Value="#191A1D"/><Setter Property="CornerRadius" Value="14"/><Setter Property="Padding" Value="18"/><Setter Property="Margin" Value="0,0,0,12"/></Style>
     <Style TargetType="ScrollBar">
       <Setter Property="Width" Value="6"/><Setter Property="MinWidth" Value="6"/><Setter Property="Background" Value="Transparent"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
         <Track x:Name="PART_Track" IsDirectionReversed="True" Width="6">
-          <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb"><Border CornerRadius="3" Background="#4A5160"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+          <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb"><Border CornerRadius="3" Background="#4A4C52"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
         </Track>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
@@ -35,17 +35,17 @@
         <Ellipse x:Name="Dot" Width="10" Height="10" Fill="#6FD08C" VerticalAlignment="Top" Margin="0,7,12,0"/>
         <StackPanel>
           <TextBlock x:Name="State" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
-          <TextBlock x:Name="Detail" Foreground="#9EA6B5" TextWrapping="Wrap" Margin="0,3,0,0"/>
+          <TextBlock x:Name="Detail" Foreground="#A2A5AB" TextWrapping="Wrap" Margin="0,3,0,0"/>
         </StackPanel>
       </DockPanel>
     </Border>
     <Border x:Name="PairCard" Style="{StaticResource Card}" Visibility="Collapsed">
       <StackPanel>
-        <TextBlock Text="Type this code in Reach on the iPhone" Foreground="#9EA6B5"/>
+        <TextBlock Text="Type this code in Reach on the iPhone" Foreground="#A2A5AB"/>
         <TextBlock x:Name="PairCode" FontFamily="Cascadia Mono, Consolas" FontSize="27" Margin="0,8,0,8"/>
         <DockPanel>
           <Button x:Name="PairStop" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Content="Cancel"/>
-          <TextBlock x:Name="PairLeft" Foreground="#9EA6B5" VerticalAlignment="Center"/>
+          <TextBlock x:Name="PairLeft" Foreground="#A2A5AB" VerticalAlignment="Center"/>
         </DockPanel>
       </StackPanel>
     </Border>
@@ -59,11 +59,11 @@
     <Border x:Name="SetUpCard" Style="{StaticResource Card}" Visibility="Collapsed">
       <StackPanel>
         <TextBlock Text="Reach the sign-in screen too" FontWeight="SemiBold"/>
-        <TextBlock Foreground="#9EA6B5" TextWrapping="Wrap" Margin="0,3,0,12" Text="As a part of Windows, Reach also works after a restart, while the PC is locked, and with programs that run as administrator."/>
+        <TextBlock Foreground="#A2A5AB" TextWrapping="Wrap" Margin="0,3,0,12" Text="As a part of Windows, Reach also works after a restart, while the PC is locked, and with programs that run as administrator."/>
         <Button x:Name="SetUp" Style="{StaticResource Quiet}" Content="Set up"/>
       </StackPanel>
     </Border>
     <Button x:Name="Pair" Style="{StaticResource Main}" Content="Pair an iPhone"/>
-    <TextBlock Foreground="#7F8797" FontSize="12" TextWrapping="Wrap" Margin="0,14,0,6" Text="Only paired phones get an answer. Closing this window keeps Reach running beside the clock."/>
+    <TextBlock Foreground="#82858C" FontSize="12" TextWrapping="Wrap" Margin="0,14,0,6" Text="Only paired phones get an answer. Closing this window keeps Reach running beside the clock."/>
   </StackPanel>
 </Window>
