@@ -1,4 +1,4 @@
-# Builds and tests the iPhone app. Only pushes that change it start a run.
+# Builds and tests the iPhone app. Only pushes that change it start a run. Three parts side by side, each ends by itself.
 name: iOS
 on:
   push:
@@ -8,6 +8,10 @@ concurrency: { group: "ios-${{ github.ref }}", cancel-in-progress: true }
 permissions: { contents: read }
 jobs:
   ios:
+    strategy:
+      fail-fast: false
+      matrix: { part: [app, screens1, screens2] }
+    name: ${{ matrix.part }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -16,7 +20,7 @@ jobs:
       - run: sudo xcode-select -s /Applications/Xcode_26.6.app
       - uses: actions/cache@v4
         with: { path: ~/.cache/xcodegen, key: xcodegen-2.49.0 }
-      - run: bash ci/ios.sh
+      - run: bash ci/ios.sh ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: reach, path: ios/build/out, retention-days: 14 }
+        with: { name: "reach-${{ matrix.part }}", path: ios/build/out, retention-days: 14 }
