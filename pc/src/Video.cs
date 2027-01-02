@@ -14,7 +14,7 @@ namespace Reach {
     public readonly Session Session;
     readonly bool synthetic;
     Thread thread;
-    volatile bool running = true, needKey = true, playing = true, changed;
+    volatile bool running = true, needKey = true, playing = true, glance, changed;
     public volatile int Kind;          // 0 by itself, 1 sharp, 2 saves data
     volatile int bits, maxW = 1920, maxH = 1080, fps = 60;
     readonly Dictionary<uint, byte[][]> sent = new Dictionary<uint, byte[][]>();
@@ -28,13 +28,32 @@ namespace Reach {
     public void Stop() { running = false; if (thread != Thread.CurrentThread) thread.Join(3000); }
 
     public void SetBits(int b) { bits = b; }
+    // The first page shows the screen small, a few times a second: no need for much.
+    int Rate { get { return glance ? Math.Min(bits, 1500000) : bits; } }
+
+    // The phone says up to which picture packets have reached it. What it hasn't got lies somewhere on the way: when that is
+    // more than a moment's worth, more pictures would only make the queue longer, and every one of them late.
+    bool tells; int got; readonly long[] went = new long[256];
+    public void Seen(uint f) { if (!tells || (int)(f - (uint)got) > 0) Thread.VolatileWrite(ref got, (int)f); tells = true; }
+    bool Behind(long now) { return Waits(now) > Math.Min(300, Session.Least) + (Session.Far ? 120 : 70); }
+    // For how long the oldest picture that hasn't arrived has been on its way.
+    public long Waits(long now) {
+      if (!tells) return 0;
+      uint f = (uint)Thread.VolatileRead(ref frame_), g = (uint)Thread.VolatileRead(ref got);
+      if ((int)(f - g) <= 0) return 0;
+      return f - g > 200 ? 9999 : now - Interlocked.Read(ref went[(g + 1) % 256]);
+    }
+    int frame_; public int Held;
     public void NeedKey() { needKey = true; }
-    public void Want(int w, int h, int f, bool on) {
+    public void Want(int w, int h, int f, bool on, bool small_) {
       w = Math.Max(320, Math.Min(3840, w)); h = Math.Max(240, Math.Min(2160, h)); f = Math.Max(5, Math.Min(60, f));
       if (w != maxW || h != maxH || f != fps) { maxW = w; maxH = h; fps = f; changed = true; }
-      if (on && !playing) { needKey = true; if (!synthetic) { Input.Follow(); Input.WakeScreen(); } }
-      if (on != playing) Log.Write(on ? "the phone looks at the screen" : "the phone doesn't look at the screen now");
-      playing = on;
+      bool looks = on && !small_, looked = playing && !glance;
+      if (on && !playing) needKey = true;
+      if (looks && !looked && !synthetic) { Input.Follow(); Input.WakeScreen(); }
+      if (looks != looked) Log.Write(looks ? "the phone looks at the screen" : "the phone doesn't look at the screen now");
+      if (on && small_ != glance) changed = true;
+      glance = small_; playing = on;
     }
 
     int toldState = -1, toldW, toldH, toldVideo;
@@ -48,7 +67,7 @@ namespace Reach {
       string told = null;
       while (running) {
         // The PC stays awake while a phone is connected, its screen only while the phone looks at it.
-        Api.SetThreadExecutionState(playing ? 0x80000003 : 0x80000001);
+        Api.SetThreadExecutionState(playing && !glance ? 0x80000003 : 0x80000001);
         if (!playing) { Thread.Sleep(20); continue; }
         try {
           if (!synthetic) Input.Follow();             // at the sign-in screen Windows shows another desktop
@@ -56,9 +75,9 @@ namespace Reach {
           if (Kind == 2) small = true; else if (Kind == 1) small = false; else if (bits < 1500000) small = true;
           // A slow line gets a smaller picture, 30 a second: sharp and steady beats big and blurred.
           int w = small ? Math.Min(maxW, 1280) : maxW, h = small ? Math.Min(maxH, 720) : maxH, f = Kind == 2 ? Math.Min(fps, 24) : small ? Math.Min(fps, 30) : fps; int kind = Kind;
-          using (var p = new Pipe(synthetic, w, h, f, bits, Out)) {
+          using (var p = new Pipe(synthetic, w, h, f, Rate, Out)) {
             Say_(p.W, p.H, p.VideoW, p.VideoH, 0);
-            Log.Write("picture: " + p.W + "x" + p.H + " as " + p.VideoW + "x" + p.VideoH + ", up to " + f + " a second");
+            if (!glance) Log.Write("picture: " + p.W + "x" + p.H + " as " + p.VideoW + "x" + p.VideoH + ", up to " + f + " a second");
             told = null;
             Loop(p, f, kind);
           }
@@ -77,10 +96,10 @@ namespace Reach {
     // The sign-in screen belongs to Windows alone: only a service can see it.
     static bool Secure() { var h = OpenInputDesktop(0, false, 1); if (h == IntPtr.Zero) return true; CloseDesktop(h); return false; }
 
-    bool small;
+    bool small; int turns;
     void Loop(Pipe p, int fps, int kind) {
       long low = 0, high = 0, idle = 0;
-      long next = 0, last = 0; bool dirty = true; int polish = 0; long at = Clock.Ms; int nowBits = bits;
+      long next = 0, last = 0; bool dirty = true; int polish = 0; long at = Clock.Ms; int nowBits = Rate; long lastKey = 0; uint ci = 0; var input = host == null ? null : host.Input_;
       long second = Clock.Ms; int cx = int.MinValue, cy = 0; bool cv = false; uint cn = 0; long cursorAt = 0;
       while (running && !changed && Kind == kind) {
         if (p.Broken) throw new LostScreen("the encoder stopped");
@@ -90,33 +109,38 @@ namespace Reach {
         long now = Clock.Ms;
         if (host != null) {
           if (p.NewShape != null) { host.Tell(Session, p.NewShape); p.NewShape = null; }
-          if (p.CursorX != cx || p.CursorY != cy || p.CursorOn != cv || now - cursorAt > 500) {
-            cx = p.CursorX; cy = p.CursorY; cv = p.CursorOn; cursorAt = now;
-            host.Send(Session, new Writer(In.Cursor).U32(++cn).U16(cx).U16(cy).U8(cv ? 1 : 0).U16(p.ShapeId).U32(frame).Done());
+          // First the number, then the place: the place is never older than the move it is said to have.
+          uint ni = input.Last; int nx, ny; if (synthetic || !Input.Where(out nx, out ny)) { nx = p.CursorX; ny = p.CursorY; }
+          if (nx != cx || ny != cy || p.CursorOn != cv || ni != ci || now - cursorAt > 500) {
+            cx = nx; cy = ny; ci = ni; cv = p.CursorOn; cursorAt = now;
+            host.Send(Session, new Writer(In.Cursor).U32(++cn).U16(cx).U16(cy).U8(cv ? 1 : 0).U16(p.ShapeId).U32(frame).U32(ci).Done());
           }
         }
         if (!playing) { if (idle == 0) idle = now; if (now - idle > 1500) return; Thread.Sleep(5); continue; }
         idle = 0;
-        if (bits != nowBits) {
-          nowBits = bits; p.SetBits(nowBits);
+        if (Rate != nowBits) {
+          nowBits = Rate; p.SetBits(nowBits);
         }
         // Each change of size costs a whole picture, so only a line that stays slow (or good) for a while changes it.
-        if (kind == 0) {
+        if (kind == 0 && !glance) {
           if (small || nowBits >= 1500000) low = 0; else if (low == 0) low = now; else if (now - low > 3000) { small = true; changed = true; }
-          if (!small || nowBits <= 3000000) high = 0; else if (high == 0) high = now; else if (now - high > 3000) { small = false; changed = true; }
+          if (!small || nowBits <= 3000000) high = 0; else if (high == 0) high = now; else if (now - high > 3000 * (1 + Math.Min(7, turns))) { turns++; small = false; changed = true; }      // back and forth: wait longer each time
         }
         // After something changed the same picture goes a few times more: the encoder uses them to make it sharp.
         bool again = !dirty && polish > 0 && now - last > 40;
-        if ((dirty || needKey || again) && now >= next && p.Ready) {
-          bool key = needKey; needKey = false;
+        bool behind = Behind(now);
+        if (behind && dirty && now >= next) { Held++; next = now + 5; }
+        // Held back, but never for good: the phone may have lost just what would say that it is there again.
+        if ((dirty || needKey || again) && now >= next && p.Ready && (!behind || needKey && now - lastKey > 400 || now - last > 1000)) {
+          bool key = needKey; needKey = false; if (key) lastKey = now;
           if (!dirty) { at = now; if (polish > 0) polish--; }
           p.Encode(at, key);
           dirty = false; last = now;
           next = Math.Max(next + 1000 / fps, now - 4);
         } else if (waiting && !p.Waits) Thread.Sleep(1);
         if (now - second > (Pipe.Busy ? 5000 : 30000) && Frames > 0) {
-          Log.Write("sent: " + Frames * 1000L / (now - second) + " pictures a second, encoded in " + EncodeMs / Frames + " ms, " + Bytes_ * 8 / (now - second) + " kbit/s, allowed " + nowBits / 1000 + ", there and back " + Session.Rtt + " ms");
-          second = now; Frames = 0; EncodeMs = 0; Bytes_ = 0;
+          Log.Write("sent: " + Frames * 1000L / (now - second) + " pictures a second, encoded in " + EncodeMs / Frames + " ms, " + Bytes_ * 8 / (now - second) + " kbit/s, allowed " + nowBits / 1000 + ", held back for " + Held * 5 + " ms, there and back " + Session.Rtt + " ms");
+          second = now; Frames = 0; EncodeMs = 0; Bytes_ = 0; Held = 0;
         }
       }
     }
@@ -135,13 +159,14 @@ namespace Reach {
         parts[i] = new Writer(In.Video).U32(f).U16(i).U16(n).U8(d.Key ? 1 : 0).U32((uint)d.At).Raw(new byte[Session.Ver > 1 ? 2 : 0]).Raw(Bytes.Slice(d.Data, at, len)).Done();
       }
       lock (sent) { sent[f] = parts; sent.Remove(f - 90); }
-      long from = Clock.Ms;
+      long from = Clock.Ms; Interlocked.Exchange(ref went[f % 256], from); Thread.VolatileWrite(ref frame_, (int)f);
       for (int i = 0; i < n; i++) {
         Stamp(parts[i]); host.Send(Session, parts[i]);
         // A big picture at once would overflow the Wi-Fi's queue, and away from home the router's.
         if (!Session.Far) { if (i % 40 == 39) Thread.Sleep(1); }
         else if (i % 8 == 7 && n > 16) { long due = from + (i + 1L) * Part * 8000 / (3L * bits), now = Clock.Ms; if (due > now) Thread.Sleep((int)Math.Min(50, due - now)); }
       }
+      Interlocked.Exchange(ref went[f % 256], Clock.Ms);
     }
 
     // When it really went out: what waits here on purpose isn't the line's fault.

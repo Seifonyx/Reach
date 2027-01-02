@@ -123,11 +123,33 @@ func hands() {
     check("trackpad: a tap clicks at the pointer", h.down(1, a, 30) == [] && h.up(1, a, 30.1) == [.click(button: 0, at: nil)])
     _ = h.down(1, b, 30.2)
     check("trackpad: tap, touch and move drags", h.move(1, at(220, 100), 30.25) == [.down(at: nil)] && h.move(1, at(221, 100), 30.3).count == 1 && h.up(1, b, 30.5) == [.up(at: nil)])
-    _ = h.down(1, a, 32); _ = h.move(1, at(111, 100), 32.1)
-    if case .glide(let x, _)? = h.move(1, at(112, 100), 32.2).first { check("trackpad: slow is exact", x > 0.99 && x < 1.1) } else { check("trackpad moves", false) }
-    if case .glide(let x, _)? = h.move(1, at(132, 100), 32.21).first { check("trackpad: fast goes further", x > 50) } else { check("trackpad moves", false) }
-    _ = h.up(1, b, 32.3); _ = h.down(1, a, 34); _ = h.down(2, b, 34); _ = h.move(1, at(100, 125), 34.1)
+    _ = h.down(1, a, 31)
+    check("trackpad: the smallest move counts, once it is no tap", h.move(1, at(104, 100), 31.05) == [] && h.move(1, at(105, 100), 31.2) == [.glide(5, 0)] && h.up(1, at(105, 100), 31.3) == [])
+    _ = h.down(1, a, 31.5); _ = h.move(1, at(104, 102), 31.55); check("trackpad: a tap that slips is a tap", h.up(1, at(104, 102), 31.58) == [.click(button: 0, at: nil)])
+    _ = h.down(1, a, 31.95); let held = h.tick(32.4)
+    check("trackpad: after resting it moves, it doesn't drag", held == [.held] && h.move(1, at(103, 100), 32.5) == [.glide(3, 0)] && h.up(1, at(103, 100), 32.6) == [])
+    _ = h.down(1, a, 33); _ = h.move(1, at(111, 100), 33.1)
+    if case .glide(let x, _)? = h.move(1, at(112, 100), 33.2).first { check("trackpad: slow is exact", x > 0.99 && x < 1.1) } else { check("trackpad moves", false) }
+    if case .glide(let x, _)? = h.move(1, at(132, 100), 33.21).first { check("trackpad: fast goes further", x > 50) } else { check("trackpad moves", false) }
+    _ = h.up(1, b, 33.3); _ = h.down(1, a, 34); _ = h.down(2, b, 34); _ = h.move(1, at(100, 125), 34.1)
     check("trackpad: two fingers scroll", h.move(2, at(200, 120), 34.15) == [.wheel(0, 30)])
+}
+func pointers() {
+    var p = Pointer(); p.screen(1920, 1080); p.came(CursorPlace(x: 100, y: 100, on: true, shape: 1, number: 1), 1)
+    check("the pointer is where the PC says", p.x == 100 && p.on)
+    p.glide(50, 0, 2, 2); check("it moves at once", p.x == 150)
+    p.came(CursorPlace(x: 100, y: 100, on: true, shape: 1, number: 1), 2.5); check("and doesn't jump back while the move is on its way", p.x == 150)
+    p.came(CursorPlace(x: 149, y: 100, on: true, shape: 1, number: 2), 2.6); check("the PC has the last word", p.x == 149)
+    p.glide(9000, -9000, 3, 3); check("never off the screen", p.x == 1919 && p.y == 0)
+    check("nor wrong for good", !p.settle(5) && p.settle(6.1) && p.x == 149)
+    p.place(65535, 65535, 4, 7); check("a place", p.x == 1919 && p.y == 1079)
+    p = Pointer(); p.came(CursorPlace(x: 5, y: 5, on: true), 1); p.glide(10, 0, 2, 2); check("with an older PC", !p.settle(2.3) && p.x == 15 && p.settle(2.5) && p.x == 5)
+}
+func stops() {
+    let f = Frames(); _ = f.add(video(1, 0, 1, key: true), 0); _ = f.add(video(2, 0, 3), 10); var asked = 0, key = false
+    for t in stride(from: Int64(15), to: 600, by: 5) { let m = f.missing(t, quiet: t - 10); asked += m.packets.count; key = key || m.needKey }
+    check("a stop of 600 ms loses no picture and asks for little (\(asked))", !key && asked < 3)
+    _ = f.add(video(2, 1, 3), 600); check("what waited still counts", f.add(video(2, 2, 3), 601).map(\.number) == [2] && f.seen == 2)
 }
 func viewports() {
     var v = Viewport(); v.resize(844, 390)
@@ -182,6 +204,22 @@ func live(_ code: String, _ ip: String, _ seconds: Int) {
     print("\(got.count) pictures in \(seconds) s, from the PC's change to whole at the phone's side: middle \(ages.isEmpty ? -1 : ages[ages.count / 2]) ms, 95% \(ages.isEmpty ? -1 : ages[ages.count * 95 / 100]) ms, there and back \(link.rtt) ms, clicks \(typed * 2)")
     lock.unlock()
     link.stop(); usleep(200_000)
+}
+/// A Wi-Fi that stops for half a second every 2 s (pc/live.js stall). After each stop the newest picture has to be there at once:
+/// what counts is how old the picture on the screen is, looked at 200 times a second.
+func stalled(_ code: String, _ ip: String, _ seconds: Int) {
+    UDP.extra = [ip.split(separator: ".").compactMap { UInt32($0) }.reduce(0) { $0 << 8 | $1 }]; let me = KeyPair()
+    guard let pc = Pairing.run(code: code, me: me, name: "Test phone", port: 47801, outside: false, while: { true }) else { check("pairs", false); return }
+    let lock = NSLock(); var at: UInt32?, count = 0, keys = 0, states: [LinkState] = []
+    let link = Link(pc: pc, me: me, port: 47801); link.outside = false; link.want(playing: true, quality: 0); link.wish(sound: true, share: false)
+    link.onState = { s in lock.lock(); states.append(s); lock.unlock() }
+    link.onPicture = { p in lock.lock(); at = p.at; count += 1; if p.key { keys += 1 }; lock.unlock() }
+    link.start(); usleep(2_500_000); let began = Now.ms; var old: [Int] = []
+    while Now.ms - began < Int64(seconds) * 1000 { usleep(5000); link.glide(1, 0); lock.lock(); let a = at; lock.unlock(); if let a, let n = link.age(a) { old.append(n) } }
+    old.sort(); lock.lock()
+    print("\(count) pictures, \(keys) whole ones. The picture on the screen is this old: middle \(old[old.count / 2]) ms, 75% \(old[old.count * 3 / 4]) ms, 95% \(old[old.count * 95 / 100]) ms, 98% \(old[old.count * 98 / 100]) ms, worst \(old.last!) ms")
+    check("stays connected", !states.contains(.interrupted)); check("a stop of 500 ms costs little more than itself", old[old.count * 98 / 100] < 800 && old[old.count / 2] < 90)
+    lock.unlock(); link.stop(); usleep(200_000)
 }
 /// The PC ends it. This phone behaves as if it never heard that, and tries to come back at once.
 func ended(_ code: String, _ ip: String) {
@@ -266,6 +304,6 @@ func away(_ key: String, _ seconds: Int) {
 }
 
 let args = CommandLine.arguments
-if args.count > 1, args[1] == "ears" { ears() } else if args.count > 3, args[1] == "away" { away(args[2], Int(args[3])!) } else if args.count > 3, args[1] == "ended" { ended(args[2], args[3]) } else if args.count > 4, args[1] == "live" { live(args[2], args[3], Int(args[4])!) } else { crypto(); wires(); reliable(); pictures(); hands(); viewports(); fields(); meets(); bulks(); sounds(); lists() }
+if args.count > 1, args[1] == "ears" { ears() } else if args.count > 3, args[1] == "away" { away(args[2], Int(args[3])!) } else if args.count > 4, args[1] == "stalled" { stalled(args[2], args[3], Int(args[4])!) } else if args.count > 3, args[1] == "ended" { ended(args[2], args[3]) } else if args.count > 4, args[1] == "live" { live(args[2], args[3], Int(args[4])!) } else { crypto(); wires(); reliable(); pictures(); hands(); pointers(); stops(); viewports(); fields(); meets(); bulks(); sounds(); lists() }
 print("Phone core checks: \(right) of \(all) right -- \(right == all ? "PASS" : "FAIL")")
 exit(right == all ? 0 : 1)

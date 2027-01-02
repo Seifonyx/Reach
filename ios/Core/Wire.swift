@@ -2,7 +2,7 @@
 import Foundation
 
 enum Kind { static let pair: UInt8 = 1, pairAnswer: UInt8 = 2, hello: UInt8 = 3, welcome: UInt8 = 4, data: UInt8 = 5 }
-enum Inside { static let ping: UInt8 = 1, pong: UInt8 = 2, part: UInt8 = 3, partAck: UInt8 = 4, video: UInt8 = 5, videoMissing: UInt8 = 6, pointer: UInt8 = 7, report: UInt8 = 8, cursor: UInt8 = 9, bulk: UInt8 = 10, bulkAck: UInt8 = 11, sound: UInt8 = 12 }
+enum Inside { static let ping: UInt8 = 1, pong: UInt8 = 2, part: UInt8 = 3, partAck: UInt8 = 4, video: UInt8 = 5, videoMissing: UInt8 = 6, pointer: UInt8 = 7, report: UInt8 = 8, cursor: UInt8 = 9, bulk: UInt8 = 10, bulkAck: UInt8 = 11, sound: UInt8 = 12, seen: UInt8 = 13 }
 enum Say {
     static let button: UInt8 = 1, wheel: UInt8 = 2, key: UInt8 = 3, text: UInt8 = 4, want: UInt8 = 5, needKey: UInt8 = 6, stats: UInt8 = 7, bye: UInt8 = 8, wish: UInt8 = 9, ask: UInt8 = 10, clip: UInt8 = 11, chunk: UInt8 = 12
     static let screen: UInt8 = 20, shape: UInt8 = 21, pcBye: UInt8 = 22, answer: UInt8 = 23, pcClip: UInt8 = 24, status: UInt8 = 25, done: UInt8 = 26

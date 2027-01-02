@@ -1,7 +1,7 @@
 // What fingers mean. No UIKit in here, so every gesture is tested without a phone.
 //   Touch:    tap = click there. Swipe = scroll. Hold, then move = drag. Hold and let go = right click.
 //             Two fingers move and zoom the picture, a tap with two is a right click.
-//   Trackpad: one finger moves the pointer. Tap = click where it is. Tap, then touch again and move = drag.
+//   Trackpad: one finger moves the pointer, also after it rested. Tap = click where it is. Tap, then touch again and move = drag.
 //             Hold and let go, or a tap with two = right click. Two fingers scroll, or zoom when they spread.
 import Foundation
 
@@ -57,20 +57,23 @@ final class Hands {
         fingers[id] = p
         switch doing {
         case .waiting:
-            guard (p - start).length > slack else { return [] }
+            // A quick touch that slips a little is still a tap. After a moment the trackpad follows the smallest move.
+            guard (p - start).length > (mode == .trackpad && !second && t - startAt > 0.12 ? 1.5 : slack) else { return [] }
             if mode == .trackpad && second { doing = .dragging; last = p; lastAt = t; return [.down(at: nil)] }
             doing = .moving; last = p; lastAt = t
-            return []
+            return mode == .trackpad ? [glide(p - start)] : []           // nothing of the way gets lost
         case .moving:
             let d = p - before, dt = max(0.001, t - lastAt); lastAt = t
             if mode == .trackpad { let k = gain(d.length / dt); return [.glide(d.x * k, d.y * k)] }
             speed = Spot(x: speed.x * 0.6 + d.x / dt * 0.4, y: speed.y * 0.6 + d.y / dt * 0.4)
             return wheel(d.x, d.y)
         case .held:
-            guard (p - start).length > 6 else { return [] }
-            doing = .dragging; lastAt = t
+            guard (p - start).length > (mode == .trackpad ? 1.5 : 6) else { return [] }
+            lastAt = t
             defer { start = p }
-            return mode == .touch ? [.down(at: start), .drag(to: p)] : [.down(at: nil)]
+            if mode == .trackpad { doing = .moving; return [glide(p - start)] }
+            doing = .dragging
+            return [.down(at: start), .drag(to: p)]
         case .dragging:
             if mode == .touch { start = p; return [.drag(to: p)] }
             let d = p - before, k = gain(d.length / max(0.001, t - lastAt)); lastAt = t
@@ -140,6 +143,7 @@ final class Hands {
         return a
     }
 
+    private func glide(_ d: Spot) -> Act { .glide(d.x * speedUp, d.y * speedUp) }
     private func gain(_ speed: Double) -> Double { min(3.2, 1.0 + speed / 450) * speedUp }
     private func wheel(_ dx: Double, _ dy: Double) -> [Act] {
         restX -= dx * 3 * wheelUp; restY += dy * 3 * wheelUp

@@ -10,7 +10,7 @@ namespace Reach {
     public const byte Pair = 1, PairAnswer = 2, Hello = 3, Welcome = 4, Data = 5;
   }
   static class In {             // the first byte inside a sealed Data packet
-    public const byte Ping = 1, Pong = 2, Part = 3, PartAck = 4, Video = 5, VideoMissing = 6, Pointer = 7, Report = 8, Cursor = 9, Bulk = 10, BulkAck = 11, Sound = 12;
+    public const byte Ping = 1, Pong = 2, Part = 3, PartAck = 4, Video = 5, VideoMissing = 6, Pointer = 7, Report = 8, Cursor = 9, Bulk = 10, BulkAck = 11, Sound = 12, Seen = 13;
   }
   static class Say {            // the first byte of a message that always arrives
     public const byte Button = 1, Wheel = 2, KeyPress = 3, Text = 4, Want = 5, NeedKey = 6, Stats = 7, Bye = 8, Wish = 9, Ask = 10, Clip = 11, Chunk = 12;
@@ -210,18 +210,20 @@ namespace Reach {
 
   // How many bits a second the picture may have: down fast when packets get lost or queue up, up slowly.
   sealed class Pace {
-    public const int Min = 500000, Max = 25000000;
+    public const int Min = 500000, Max = 25000000, Home = 2500000;
     public int Bits = 10000000, Top = Max, Least = Min, Kind = 0;
-    long lastDown = -10000;
+    long lastDown = -10000; bool full;
     // lost: percent of packets, queue: milliseconds they waited on the way more than the quickest ones.
     // used: bits a second that really went out. A still screen says nothing about what the line can take.
     public bool Report(int lost, int queue, long now, long used) {
       int b = Bits;
-      if (lost >= 5 || queue >= 60) {
+      // A Wi-Fi that stops for a moment makes packets wait once. Only a line that is too slow does it again and again.
+      bool was = full; full = queue >= 60;
+      if (lost >= 5 || full && was) {
         if (now - lastDown < 600) return false;
         lastDown = now;
         b = (int)(Bits * (lost >= 20 || queue >= 200 ? 0.6 : 0.8));
-      } else if (lost <= 1 && queue < 25 && now - lastDown > 1500 && used * 10 > (long)Bits * 4) b = (int)(Bits * 1.04);
+      } else if (!full && lost <= 1 && queue < 25 && now - lastDown > 1500 && used * 10 > (long)Bits * 4) b = (int)(Bits * 1.04);
       b = Math.Max(Least, Math.Min(Top, b));
       if (b == Bits) return false;
       Bits = b;

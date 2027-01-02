@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace Reach {
   sealed class Input {
@@ -20,6 +21,7 @@ namespace Reach {
     readonly HashSet<int> keys = new HashSet<int>();
     readonly HashSet<int> buttons = new HashSet<int>();
     bool any; uint last; int lastX, lastY;
+    public uint Last { get { return Thread.VolatileRead(ref last); } }      // the newest of the phone's moves that Windows has
 
     static bool Send(params One[] i) {
       if (Moved()) Follow();
@@ -72,12 +74,14 @@ namespace Reach {
           lastX += dx * 16; lastY += dy * 16;
           if (dx != 0 || dy != 0) Glide(dx, dy);
         }
-        any = true; last = n;
+        any = true; Thread.VolatileWrite(ref last, n);
       }
     }
 
     [DllImport("user32.dll")] static extern bool GetCursorPos(out Pt p);
     [StructLayout(LayoutKind.Sequential)] struct Pt { public int X, Y; }
+    // Where the pointer is on the picture, right now. The capture hears of it only with the next picture.
+    public static bool Where(out int x, out int y) { Pt p; bool ok = GetCursorPos(out p); x = Math.Max(0, p.X - Left); y = Math.Max(0, p.Y - Top); return ok && x < Width && y < Height; }
     // Moved by place: Windows' own pointer acceleration would otherwise come on top of the phone's.
     static void Glide(int dx, int dy) {
       Pt p;
@@ -143,7 +147,7 @@ namespace Reach {
     // No key or button may stay down when the phone is gone.
     public void ReleaseAll() {
       int[] k, b;
-      lock (keys) { k = new List<int>(keys).ToArray(); b = new List<int>(buttons).ToArray(); keys.Clear(); buttons.Clear(); any = false; lastX = lastY = 0; }
+      lock (keys) { k = new List<int>(keys).ToArray(); b = new List<int>(buttons).ToArray(); keys.Clear(); buttons.Clear(); any = false; last = 0; lastX = lastY = 0; }
       foreach (int x in k) PressKey(x, false);
       foreach (int x in b) Press(x, false);
     }

@@ -109,7 +109,7 @@ namespace Reach {
     public void Dispose() { on = false; timer.Dispose(); sound.Dispose(); files.Gone(); if (clip != null) clip.Dispose(); apps.Dispose(); }
   }
 
-  static class Program_ { public const string Version = "1.0.0"; }
+  static class Program_ { public const string Version = "1.1.0"; }
 
   static class Power {
     [DllImport("user32.dll")] static extern bool LockWorkStation();

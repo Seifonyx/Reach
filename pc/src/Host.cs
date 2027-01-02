@@ -42,7 +42,8 @@ namespace Reach {
     Session live;
     Video video;
     volatile bool running = true;
-    readonly Input input = new Input();
+    readonly Input input = new Input(); public Input Input_ { get { return input; } }
+    Air air;
 
     // pairing
     string code; long codeUntil;
@@ -212,6 +213,10 @@ namespace Reach {
       Log.Write("connected: " + Kind4(s.Where));
       s.Far = Kind4(s.Where) != "over the home network";
       if (s.Far) { s.Pace.Bits = 4000000; s.Pace.Top = 8000000; }     // nobody knows the line yet, and mobile data costs
+      else {
+        s.Pace.Least = Pace.Home;
+        if (!Synthetic) ThreadPool.QueueUserWorkItem(_ => { var a = new Air(socket, s.Where); Air b; lock (gate) { b = air; air = a; if (live != s) { b = a; air = null; } } if (b != null) b.Dispose(); if (a.Done != "") Log.Write("Wi-Fi" + a.Done); });
+      }
       Api.timeBeginPeriod(1);
       video = new Video(this, s, Synthetic);
       video.Start();
@@ -244,6 +249,7 @@ namespace Reach {
       var k = Desk; if (k != null && live == null) k.Phone(false);
       var e = Ended; if (e != null) e(s.Phone.Name, s.Far, DateTime.UtcNow.AddMilliseconds(s.Began - Clock.Ms), (int)((Clock.Ms - s.Began) / 1000));
       if (!Synthetic) input.ReleaseAll();
+      Air gone = null; lock (gate) if (live == null) { gone = air; air = null; } if (gone != null) gone.Dispose();
       s.Dispose();
       Api.timeEndPeriod(1);
       Log.Write("disconnected after " + (Clock.Ms - s.Began) / 1000 + " s: " + why);
@@ -265,7 +271,8 @@ namespace Reach {
     public void ToPhone(byte[] m, int way) {
       var s = live;
       if (s == null || s.Bulk == null || m.Length == 0) return;
-      if (way == Way.Loose) { if (s.Sound) Send(s, m); }
+      // Sound that would come too late to be played only stands in the way of what comes after it.
+      if (way == Way.Loose) { var v = video; if (s.Sound && (v == null || v.Waits(Clock.Ms) < 250)) Send(s, m); }
       else if (way == Way.Sure) s.Sure.Send(m, Clock.Ms);
       else { if (m[0] == Say.Chunk) Interlocked.Increment(ref s.Credits); s.Bulk.Send(m, Clock.Ms); }
     }
@@ -298,7 +305,7 @@ namespace Reach {
         case In.Ping: Send(s, new Writer(In.Pong).U32(r.U32()).U32((uint)now).Done()); break;
         case In.Pong: {
           int rtt = (int)((uint)now - r.U32());
-          if (rtt >= 0 && rtt < 5000) { s.Rtt = s.Rtt < 0 ? rtt : (s.Rtt * 7 + rtt) / 8; s.Sure.Rtt = s.Bulk.Rtt = s.Rtt; if (rtt < s.Least) s.Least = s.Bulk.Least = rtt; }
+          if (rtt >= 0 && rtt < 5000) { s.Rtt = s.Rtt < 0 ? rtt : (s.Rtt * 7 + rtt) / 8; s.Bulk.Rtt = s.Rtt; s.Sure.Rtt = Math.Min(s.Rtt, s.Least + 60); if (rtt < s.Least) s.Least = s.Bulk.Least = rtt; }
           break;
         }
         case In.Part: s.Sure.OnPart(d); break;
@@ -306,9 +313,10 @@ namespace Reach {
         case In.Bulk: s.Bulk.OnPart(d); break;
         case In.BulkAck: s.Bulk.OnAck(r, now); break;
         case In.VideoMissing: { var v = video; if (v != null) v.Again(r); break; }
+        case In.Seen: { var v = video; uint f = r.U32(); if (!r.Bad && v != null) v.Seen(f); break; }
         case In.Pointer: if (!Synthetic) input.Move(r); break;
         case In.Report: {
-          int lost = r.U8(), queue = r.U16();
+          int lost = r.U8(), queue = r.U16(); { var v = video; if (r.Left >= 4 && v != null) v.Seen(r.U32()); }
           long used = (s.Sent - s.ReportedSent) * 8000 / Math.Max(1, now - s.Reported); s.ReportedSent = s.Sent; s.Reported = now;
           if (!r.Bad && s.Pace.Report(lost, queue, now, used)) { var v = video; if (v != null) v.SetBits(s.Pace.Bits); }
           break;
@@ -325,7 +333,7 @@ namespace Reach {
         case Say.Wheel: if (!Synthetic) input.Wheel(r.I16(), r.I16()); break;
         case Say.KeyPress: if (!Synthetic) input.Key(r.U16(), r.U8() != 0); break;
         case Say.Text: if (!Synthetic) input.Text(Encoding.UTF8.GetString(r.Rest())); break;
-        case Say.Want: { int w = r.U16(), h = r.U16(), f = r.U8(); bool on = r.U8() != 0; if (!r.Bad && v != null) { Look(s, r.U8()); v.Want(w, h, f, on); } break; }
+        case Say.Want: { int w = r.U16(), h = r.U16(), f = r.U8(); int on = r.U8(); if (!r.Bad && v != null) { Look(s, r.U8()); v.Want(w, h, f, on != 0, on == 2); } break; }
         case Say.Wish: { int f = r.U8(); s.Sound = (f & 1) != 0; s.Share = (f & 2) != 0; s.Wish = m; var k = Desk; if (k != null) k.From(m); break; }
         case Say.Ask: Asked(s, m, r); break;
         case Say.Clip: case Say.Chunk: { var k = Desk; if (k != null) k.From(m); break; }
@@ -340,8 +348,8 @@ namespace Reach {
       if (q == s.Pace.Kind) return;
       s.Pace.Kind = q;
       s.Pace.Top = q == 2 ? 1500000 : s.Far ? q == 1 ? 16000000 : 8000000 : Pace.Max;
-      s.Pace.Least = q == 1 ? 2500000 : Pace.Min;
-      s.Pace.Bits = q == 2 ? 1200000 : Math.Max(s.Pace.Bits, s.Far ? 4000000 : 10000000);
+      s.Pace.Least = q == 1 || q == 0 && !s.Far ? Pace.Home : Pace.Min;
+      s.Pace.Bits = q == 2 ? 1200000 : Math.Max(s.Pace.Bits, 4000000);
       var v = video; if (v != null) { v.SetBits(s.Pace.Bits); v.Kind = q; }
     }
 

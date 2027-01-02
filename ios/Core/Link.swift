@@ -12,7 +12,8 @@ enum Now { static var ms: Int64 { Int64(DispatchTime.now().uptimeNanoseconds / 1
 /// The PC this phone is paired with.
 struct PC: Codable, Equatable { var key: [UInt8], name: String, address: UInt32 }   // address: where it was last time
 
-struct CursorPlace { var x = 0, y = 0, on = false, shape = 0 }
+/// number: the newest of this phone's moves that is in it. 0 from a PC that doesn't say (1.0).
+struct CursorPlace: Equatable { var x = 0, y = 0, on = false, shape = 0, number: UInt32 = 0 }
 struct ScreenInfo: Equatable { var width = 0, height = 0, videoWidth = 0, videoHeight = 0, locked = false }
 struct Shape { let id: Int, width: Int, height: Int, hotX: Int, hotY: Int, bgra: [UInt8] }
 enum LinkState: Equatable { case off, looking, connected, interrupted }
@@ -51,10 +52,14 @@ final class Link {
     private var sure = Reliable(), bulk = Reliable(bulk: true), least = Int.max, seen = Replay(), frames = Frames()
     private var heard: Int64 = 0, state = LinkState.off, cursorNumber: UInt32 = 0
     private var pointerNumber: UInt32 = 0, totalX = 0, totalY = 0
+    // The last move has none after it that would make up for it when it gets lost: it goes again until the PC has it.
+    private var lastMove: [UInt8] = [], movedAt: Int64 = 0, movedAgain = 0, moveThere: UInt32 = 0
+    private var trips: [Int64] = [], toldSeen: UInt32 = 0, toldAt: Int64 = 0, toldAgain = 0
+    private var stops = (count: 0, longest: Int64(0))
     private var queue = Queue()
     private(set) var rtt = -1
     private var clockOffset: Int64 = 0, clockRtt = Int64.max, clockAt: Int64 = 0
-    private var want: (w: Int, h: Int, fps: Int, on: Bool, quality: Int) = (1920, 1080, 60, false, 0)
+    private var want: (w: Int, h: Int, fps: Int, on: Int, quality: Int) = (1920, 1080, 60, 0, 0)
     private var wishes: (sound: Bool, share: Bool) = (false, false)
     private var asked: [UInt16: (until: Int64, done: (Answer) -> Void)] = [:], askNumber: UInt16 = 0
     struct Answer { let ok: Bool, body: [UInt8], why: String }
@@ -77,31 +82,38 @@ final class Link {
 
     private func say(_ m: [UInt8]) { lock.lock(); defer { lock.unlock() }; if tx != nil { sure.post(m, Now.ms) } }
     /// A place on the picture, 0 to 65535 each way.
-    func point(_ x: Int, _ y: Int) { lock.lock(); defer { lock.unlock() }; seal(Writer(Inside.pointer).raw(place(x, y)).bytes) }
-    func glide(_ dx: Double, _ dy: Double) {
+    /// All of them give the move's number, which comes back with the pointer's place.
+    @discardableResult func point(_ x: Int, _ y: Int) -> UInt32 { lock.lock(); defer { lock.unlock() }; return move(place(x, y)) }
+    @discardableResult func glide(_ dx: Double, _ dy: Double) -> UInt32 {
         lock.lock(); defer { lock.unlock() }
         totalX += Int((dx * 16).rounded()); totalY += Int((dy * 16).rounded())
-        seal(Writer(Inside.pointer).raw(place(nil, nil)).bytes)
+        return move(place(nil, nil))
+    }
+    private func move(_ p: [UInt8]) -> UInt32 {
+        lastMove = Writer(Inside.pointer).raw(p).bytes; movedAt = Now.ms; movedAgain = 0
+        seal(lastMove); return pointerNumber
     }
     private func place(_ x: Int?, _ y: Int?) -> [UInt8] {
         pointerNumber &+= 1
         return Writer().u32(pointerNumber).u8(x == nil ? 1 : 0).i32(x ?? totalX).i32(y ?? totalY).bytes
     }
     /// 0 left, 1 right, 2 middle. Without a place: where the PC's pointer is.
-    func button(_ b: Int, down: Bool, at: (x: Int, y: Int)? = nil) {
-        lock.lock(); defer { lock.unlock() }
+    @discardableResult func button(_ b: Int, down: Bool, at: (x: Int, y: Int)? = nil) -> UInt32 {
+        lock.lock(); defer { lock.unlock() }; defer { movedAgain = 9 }          // the button brings the place along, and always arrives
         if tx != nil { sure.post(Writer(Say.button).u8(b).u8(down ? 1 : 0).raw(place(at?.x, at?.y)).bytes, Now.ms) }
+        return pointerNumber
     }
     func wheel(_ dx: Int, _ dy: Int) { say(Writer(Say.wheel).u16(dx).u16(dy).bytes) }
     func key(_ vk: Int, down: Bool) { say(Writer(Say.key).u16(vk).u8(down ? 1 : 0).bytes) }
     func text(_ s: String) { say([Say.text] + Array(s.utf8)) }
     func stats(_ s: String) { say([Say.stats] + Array(s.utf8)) }
     /// quality: 0 by itself, 1 sharp, 2 saves data
-    func want(width: Int = 1920, height: Int = 1080, fps: Int = 60, playing: Bool, quality: Int) {
-        lock.lock(); want = (width, height, fps, playing, quality); if !playing { frames.startOver() }; let m = wanted; lock.unlock()
+    /// small: only a look at it, a few times a second. It doesn't wake the PC's screen.
+    func want(width: Int = 1920, height: Int = 1080, fps: Int = 60, playing: Bool, small: Bool = false, quality: Int) {
+        lock.lock(); want = small ? (960, 540, 5, playing ? 2 : 0, quality) : (width, height, fps, playing ? 1 : 0, quality); if !playing { frames.startOver() }; let m = wanted; lock.unlock()
         say(m)
     }
-    private var wanted: [UInt8] { Writer(Say.want).u16(want.w).u16(want.h).u8(want.fps).u8(want.on ? 1 : 0).u8(want.quality).bytes }
+    private var wanted: [UInt8] { Writer(Say.want).u16(want.w).u16(want.h).u8(want.fps).u8(want.on).u8(want.quality).bytes }
     /// Whether the PC's sound comes along, and whether what is copied there comes here.
     func wish(sound: Bool, share: Bool) { lock.lock(); wishes = (sound, share); let m = wished; lock.unlock(); say(m) }
     private var wished: [UInt8] { Writer(Say.wish).u8((wishes.sound ? 1 : 0) | (wishes.share ? 2 : 0) | (far ? 4 : 0)).bytes }
@@ -125,6 +137,11 @@ final class Link {
         guard clockRtt != .max else { return nil }
         return Int(Int32(bitPattern: UInt32(truncatingIfNeeded: Now.ms + clockOffset) &- at))
     }
+
+    /// How long nothing has come from the PC. It says something at least every half second, mostly much more often.
+    var silence: Int64 { lock.lock(); defer { lock.unlock() }; return tx == nil ? 0 : Now.ms - heard }
+    /// How often the connection stopped for more than 150 ms since the last time this was asked, and for how long at most.
+    func takeStops() -> (count: Int, longest: Int) { lock.lock(); defer { stops = (0, 0); lock.unlock() }; return (stops.count, Int(stops.longest)) }
 
     // MARK: the thread
 
@@ -174,7 +191,7 @@ final class Link {
         lock.lock()
         if found.fd != fd { close(fd); fd = found.fd; UDP.prepare(fd) }
         tx = found.answer.send; rx = found.answer.receive; peerId = found.answer.id; myId = id; peer = found.from
-        number_ = 0; sure = Reliable(); bulk = Reliable(bulk: true); least = .max; seen = Replay(); frames = Frames(); heard = Now.ms; cursorNumber = 0; pointerNumber = 0; totalX = 0; totalY = 0
+        number_ = 0; sure = Reliable(); bulk = Reliable(bulk: true); least = .max; seen = Replay(); frames = Frames(); heard = Now.ms; cursorNumber = 0; pointerNumber = 0; totalX = 0; totalY = 0; lastMove = []; moveThere = 0; trips = []; toldSeen = 0
         clockRtt = .max; rtt = -1; queue = Queue()
         sure.send = { [unowned self] in seal($0) }
         bulk.send = sure.send
@@ -205,7 +222,10 @@ final class Link {
                 lock.lock()
                 sure.tick(now); bulk.tick(now)
                 let late = asked.filter { $0.value.until < now }; for k in late.keys { asked[k] = nil }
-                let m = frames.missing(now)
+                let m = frames.missing(now, quiet: now - heard)
+                // The PC waits for this one: should it get lost, the next picture would come late.
+                if toldSeen > 0, toldAgain < 3, now - toldAt >= 15 << Int64(toldAgain) { toldAgain += 1; seal(Writer(Inside.seen).u32(toldSeen).bytes) }
+                if !lastMove.isEmpty, movedAgain < 5, moveThere != pointerNumber, now - movedAt >= 25 << Int64(movedAgain) { movedAgain += 1; seal(lastMove) }
                 for p in m.packets { seal(p) }
                 if m.needKey { sure.post([Say.needKey], now) }
                 if now - ping >= (clockRtt == .max ? 50 : 500) { ping = now; seal(Writer(Inside.ping).u32(UInt32(truncatingIfNeeded: now)).bytes) }
@@ -213,7 +233,7 @@ final class Link {
                     report = now
                     let q = queue.take()
                     counters = (frames.takeLoss(), q)
-                    seal(Writer(Inside.report).u8(counters.lostPercent).u16(min(q, 60000)).bytes)
+                    seal(Writer(Inside.report).u8(counters.lostPercent).u16(min(q, 60000)).u32(frames.seen).bytes)
                 }
                 let quiet = now - heard
                 lock.unlock()
@@ -232,6 +252,7 @@ final class Link {
         guard id == myId, let rx, let d = rx.open(num, b[13..<n], head: Array(b[0..<13])), let kind = d.first else { return }
         lock.lock()
         guard seen.take(num) else { lock.unlock(); return }
+        if now - heard > 150 { stops.count += 1; stops.longest = max(stops.longest, now - heard) }
         heard = now
         var pictures: [Picture] = [], messages: [[UInt8]] = [], cursor: CursorPlace?
         r = Reader(d, at: 1)
@@ -240,7 +261,9 @@ final class Link {
         case Inside.pong:
             let sent = r.u32(), pcTime = r.u32(), trip = Int64(Int32(bitPattern: UInt32(truncatingIfNeeded: now) &- sent))
             if !r.bad, trip >= 0, trip < 5000 {
-                rtt = rtt < 0 ? Int(trip) : (rtt * 7 + Int(trip)) / 8; sure.rtt = rtt; frames.rtt = rtt; least = min(least, Int(trip)); bulk.rtt = rtt; bulk.least = least
+                // The middle of the last five: one answer that had to wait says nothing about the line.
+                trips.append(trip); if trips.count > 5 { trips.removeFirst() }
+                rtt = Int(trips.sorted()[trips.count / 2]); least = min(least, Int(trip)); frames.rtt = min(rtt, least + 100); sure.rtt = min(rtt, least + 60); bulk.rtt = rtt; bulk.least = least
                 // The quickest answer tells the PC's clock best. Once a minute it starts over: clocks drift.
                 if trip <= clockRtt || now - clockAt > 60_000 { clockRtt = trip; clockAt = now; clockOffset = Int64(pcTime) + trip / 2 - now }
             }
@@ -250,10 +273,11 @@ final class Link {
         case Inside.bulkAck: bulk.acked(d, now)
         case Inside.video:
             pictures = frames.add(d, now)
+            if frames.seen != toldSeen { toldSeen = frames.seen; toldAt = now; toldAgain = 0; seal(Writer(Inside.seen).u32(toldSeen).bytes) }
             if d.count > 16, d[5] == 0, d[6] == 0 { queue.add(UInt16(d[14]) << 8 | UInt16(d[15]), now) }
         case Inside.cursor:
-            let c = r.u32(), x = r.u16(), y = r.u16(), on = r.u8() == 1, shape = r.u16(), latest = r.u32()
-            if !r.bad, Int32(bitPattern: c &- cursorNumber) > 0 { cursorNumber = c; cursor = CursorPlace(x: x, y: y, on: on, shape: shape); if latest > 0 { frames.heard(latest: latest) } }
+            let c = r.u32(), x = r.u16(), y = r.u16(), on = r.u8() == 1, shape = r.u16(), latest = r.u32(), n = r.left >= 4 ? r.u32() : 0
+            if !r.bad, Int32(bitPattern: c &- cursorNumber) > 0 { cursorNumber = c; moveThere = n; cursor = CursorPlace(x: x, y: y, on: on, shape: shape, number: n); if latest > 0 { frames.heard(latest: latest) } }
         default: break
         }
         lock.unlock()
@@ -338,6 +362,10 @@ enum UDP {
         while setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, 4) != 0, size > 100_000 { size /= 2 }
         var t = timeval(tv_sec: 0, tv_usec: 4000)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, socklen_t(MemoryLayout<timeval>.size))
+        #if canImport(Darwin)
+        var first = NET_SERVICE_TYPE_VI                  // on the Wi-Fi before downloads
+        setsockopt(fd, SOL_SOCKET, SO_NET_SERVICE_TYPE, &first, 4)
+        #endif
     }
     /// An app may have 256 files open, until it asks for more.
     static func allowMany() {

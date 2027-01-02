@@ -25,7 +25,7 @@ namespace Reach {
       if (a.Length > 0 && a[0] == "input") return Pointer();
       if (a.Length > 0 && a[0] == "look") return Look();
       if (a.Length > 1 && a[0] == "aac") return Song(a[1]);
-      if (a.Length > 1 && a[0] == "serve") return Serve(a[1], a.Length > 2);
+      if (a.Length > 1 && a[0] == "serve") { Pipe.Busy = a.Length > 2 && a[2] == "busy"; return Serve(a[1], a.Length > 2 && a[2] == "end"); }
       Crypto(); Wires(); Reliables(); Paces(); Codes(); Stores(); Shakes(); Cursors(); Meets(); Bulks(); Filed(); Lines(); Sounds(); Visits();
       Console.WriteLine("PC checks: " + right + " of " + all + " right -- " + (right == all ? "PASS" : "FAIL"));
       return right == all ? 0 : 1;
@@ -92,6 +92,7 @@ namespace Reach {
       Check("good air goes to the most", p.Bits == Pace.Max);
       for (long t = 60000; t < 90000; t += 250) p.Report(30, 300, t, 99000000);
       Check("never below the least", p.Bits == Pace.Min);
+      p = new Pace(); Check("one stop of the Wi-Fi isn't a slow line", !p.Report(0, 300, 0, 99000000) && !p.Report(0, 0, 250, 1000) && !p.Report(0, 300, 500, 99000000) && p.Report(0, 300, 750, 99000000));
     }
 
     // A made line: so many packets a second, a queue in front of it, some lost.
