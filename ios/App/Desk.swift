@@ -149,7 +149,7 @@ final class DeskController: UIViewController {
         }
     }
     private var corner = false
-    func nub(_ n: Keys.Nub) { model.rest.touched(); switch n { case .glide(let x, let y): perform([.glide(x, y)], pad: true); case .click: perform([.click(button: 0, at: nil)], pad: true) } }
+    func nub(_ n: Keys.Nub) { model.rest.touched(); corner = false; switch n { case .glide(let x, let y): perform([.glide(x, y)], pad: true); case .click: perform([.click(button: 0, at: nil)], pad: true) } }
 
     /// In and out again, at a place on the phone's screen or at the pointer.
     func zoomOver(_ at: Spot?) { fly(to: view_.zoom > 1.05 ? 1 : 2.4, at ?? view_.onScreen(pointX: cursor.x, pointY: cursor.y)) }

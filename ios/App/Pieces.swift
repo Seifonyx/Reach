@@ -170,8 +170,8 @@ struct Flip: ToggleStyle {
 
 /// A line of a list: what it is, maybe a word about it, and what stands at its end.
 struct Row<End: View>: View {
-    var icon: String?, name: String, note = "", colour = Look.text
-    @ViewBuilder var end: End
+    let icon: String?, name: String, note: String, colour: Color, end: End
+    init(icon: String? = nil, name: String, note: String = "", colour: Color = Look.text, @ViewBuilder end: () -> End) { self.icon = icon; self.name = name; self.note = note; self.colour = colour; self.end = end() }
     var body: some View {
         HStack(spacing: 14) {
             if let icon { Image(systemName: icon).font(Look.plain(17)).foregroundStyle(colour == Look.text ? Look.quiet : colour).frame(width: 24) }
