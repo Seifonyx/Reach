@@ -1,263 +1,324 @@
 import SwiftUI
 import UIKit
 
-/// The PC's screen with what lies over it.
+/// One PC in use: upright a small laptop, its picture on top and keys below. Sideways the picture has the whole screen.
 struct DeskView: View {
     @ObservedObject var model: Model
-    @State private var keyboard = false
-    @State private var numbers = false
-    @State private var bar = true
-    @State private var panel = false
-    @State private var windows = false
+    @ObservedObject var machine: Machine
+    enum Mode: Hashable { case pad, keys, apps, files, power }
+    @StateObject private var pilot = Pilot()
+    @State private var mode = Mode.pad
+    /// The iPhone's own keyboard.
+    @State private var typing = false
+    @State private var searching = false
+    @State private var under = 0.0
+    @State private var louder = false
+    @State private var quiet: DispatchWorkItem?
+    @State private var grown = false
+    @State private var from = CGRect.zero
+    @State private var asks: Power?
+    private var there: Bool { machine.there }
+
     var body: some View {
         GeometryReader { g in
-            ZStack {
-                Desk(model: model, keyboard: $keyboard).ignoresSafeArea()
-                if model.state != .connected { waiting } else if model.screen.locked { locked }
-                if panel { Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { close() }.accessibilityHidden(true) }
-                VStack(alignment: .trailing, spacing: 10) {
-                    Spacer(minLength: 0)
-                    if panel { ScrollView { tools }.scrollBounceBehavior(.basedOnSize).frame(maxWidth: 380).frame(maxHeight: min(448, g.size.height - 78)).fixedSize(horizontal: false, vertical: g.size.height > 540)
-                        .background(Look.raised, in: RoundedRectangle(cornerRadius: 18)).overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Look.line)).transition(.scale(scale: 0.96, anchor: .bottomTrailing).combined(with: .opacity)) }
-                    controls
+            let w = g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing, h = g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom
+            let side = w > h, top = side ? 0 : g.safeAreaInsets.top, high = side ? h : min(w / aspect, h * 0.42)
+            let k = grown || side || from.width < 1 ? 1 : from.width / w, chin = 32.0
+            ZStack(alignment: .topLeading) {
+                Color.black.opacity(grown ? 1 : 0)
+                Desk(model: model, machine: machine, pilot: pilot, sideways: side, keyboard: $typing)
+                    .frame(width: w, height: high).overlay { over(side) }
+                    .scaleEffect(k, anchor: .topLeading).offset(x: k == 1 ? 0 : from.minX, y: k == 1 ? top : from.minY)
+                if side { edge(w, h) } else {
+                    back.frame(width: w, height: chin).offset(y: top + high).opacity(grown ? 1 : 0).animation(Look.ease.delay(grown ? 0.24 : 0), value: grown)
+                    deck(bottom: searching && under > 0 ? under + 8 : max(g.safeAreaInsets.bottom, 10)).frame(width: w, height: h - top - high - chin).offset(y: grown ? top + high + chin : h + 20)
                 }
-                .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 10).padding(.bottom, keyboard ? 62 : 10)
-                VStack(alignment: .leading, spacing: 8) {
-                    if !model.slow.isEmpty, model.state == .connected {
-                        HStack(spacing: 8) { Image(systemName: "wifi.exclamationmark").foregroundStyle(Look.accent); Text(model.slow).monospacedDigit() }.font(.system(size: 13, weight: .medium)).foregroundStyle(Look.text)
-                            .padding(.horizontal, 12).frame(height: 34).background(Look.raised.opacity(0.95), in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Look.line)).transition(.opacity).accessibilityIdentifier("slow")
-                    }
-                    if numbers, !model.numbers.isEmpty { Text(model.numbers).font(Look.legend(11)).foregroundStyle(Look.text).lineSpacing(3).padding(10).background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 10)) }
-                    Spacer(minLength: 0)
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(10).allowsHitTesting(false).animation(Look.ease, value: model.slow.isEmpty)
             }
+            .frame(width: w, height: h, alignment: .topLeading).ignoresSafeArea()
         }
-        .statusBarHidden().persistentSystemOverlays(.hidden)
-        .sheet(isPresented: $windows) { NavigationStack { WindowsView(model: model) { windows = false }.toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { windows = false } } } }.tint(Look.accent).preferredColorScheme(.dark) }
+        .ignoresSafeArea(.keyboard)
+        .statusBarHidden(sideways).persistentSystemOverlays(sideways ? .hidden : .automatic)
+        .onAppear(perform: arrive).onChange(of: model.stage) { _, s in if s == .closing { go() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
+            guard let f = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+            withAnimation(Look.ease) { under = max(0, UIScreen.main.bounds.height - f.minY) }
+        }
+        .asking($asks, machine) { mode = .pad; model.leave() }
     }
-    private func close() { withAnimation(Look.ease) { panel = false } }
+    private var aspect: Double { let s = machine.screen; return s.width > 0 && s.height > 0 ? Double(s.width) / Double(s.height) : 16 / 9 }
+    @Environment(\.verticalSizeClass) private var tall
+    private var sideways: Bool { tall == .compact }
 
-    private var waiting: some View {
-        VStack(spacing: 16) {
-            ProgressView().controlSize(.large).tint(Look.quiet)
-            Text(model.state == .interrupted ? "Connection lost, trying again" : "Looking for \(model.pc?.name ?? "your PC")").font(Look.name(16)).foregroundStyle(Look.text)
-            if let t = model.trouble { Text(t).font(.subheadline).foregroundStyle(Look.quiet).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 340) }
-            Button("Back") { model.closeScreen() }.buttonStyle(Main(wide: false)).padding(.top, 4).accessibilityIdentifier("stop")
+    // MARK: from its shelf, and back
+
+    private func arrive() {
+        switch model.stage {
+        case .opening:
+            from = model.spots[machine.id] ?? .zero
+            withAnimation(Look.open) { grown = true } completion: { opened() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + (ProcessInfo.processInfo.arguments.contains("-slow") ? 7 : 0.7)) { opened() }      // a movement that is cut off says nothing
+        case .closing: model.landed()
+        default: grown = true
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.72)).ignoresSafeArea()
+    }
+    private func opened() { if model.stage == .opening { model.stage = .desk } }
+    private func go() {
+        typing = false; searching = false; pilot.whole()
+        // The shelves are there again only now: a moment later they know where this PC stands.
+        DispatchQueue.main.async {
+            from = model.spots[machine.id] ?? .zero
+            withAnimation(Look.shut) { grown = false } completion: { model.landed() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { model.landed() }
+        }
+    }
+
+    // MARK: on the picture
+
+    @ViewBuilder private func over(_ side: Bool) -> some View {
+        ZStack(alignment: .topLeading) {
+            if !there, grown { waiting.transition(.opacity) } else if machine.screen.locked { locked }
+            VStack(alignment: .leading, spacing: 6) {
+                if !model.slow.isEmpty, there { Label(model.slow, systemImage: "wifi.exclamationmark").monospacedDigit().accessibilityIdentifier("slow").note() }
+                if model.showsNumbers, !model.numbers.isEmpty { Text(model.numbers).monospacedDigit().lineSpacing(2).accessibilityIdentifier("speed").note() }
+            }.padding(8).padding(.leading, side ? 60 : 0).allowsHitTesting(false).animation(Look.ease, value: model.slow.isEmpty)
+        }.animation(Look.ease, value: there)
+    }
+    private var waiting: some View {
+        VStack(spacing: 12) {
+            ProgressView().tint(Look.text)
+            Text(machine.state == .off ? machine.ended ?? "Not connected" : machine.state == .interrupted ? "Connection lost, trying again" : "Looking for \(machine.name)").font(Look.name(16)).foregroundStyle(Look.text)
+            if let t = machine.trouble { Text(t).font(.system(size: 14)).foregroundStyle(Look.quiet).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) }
+            if machine.state == .off { Button("Connect") { machine.connect(patient: false) }.buttonStyle(Main(wide: false)) }
+        }.padding(.horizontal, 28).frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.78)).accessibilityIdentifier("waiting")
     }
     private var locked: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "lock.fill").font(.system(size: 24)).foregroundStyle(Look.accent)
-            Text("The PC is at its sign-in screen").font(Look.name(16))
-            Text("Windows shows that one only on the PC itself. To see it here, open Reach on the PC once and choose Set up.").font(.subheadline).foregroundStyle(Look.quiet).multilineTextAlignment(.center)
-        }
-        .padding(24).frame(maxWidth: 360).background(Look.raised, in: RoundedRectangle(cornerRadius: 16)).padding(20)
+        VStack(spacing: 6) {
+            Text("The PC is at its sign-in screen").font(Look.name(16)).foregroundStyle(Look.text)
+            Text("Windows shows that one only on the PC itself. To see it here, open Reach on the PC once and choose Set up.").font(.system(size: 14)).foregroundStyle(Look.quiet).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+        }.padding(.horizontal, 28).frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.7))
+    }
+    private var back: some View {
+        Button { model.leave() } label: {
+            HStack(spacing: 6) { Image(systemName: "chevron.left").font(Look.plain(12)); Text(machine.name).font(Look.plain(14)).lineLimit(1) }.foregroundStyle(Look.quiet).padding(.horizontal, 40).frame(maxHeight: .infinity).contentShape(Rectangle())
+        }.buttonStyle(Press()).accessibilityLabel("Back to your PCs").accessibilityIdentifier("back")
     }
 
-    private var controls: some View {
-        HStack(spacing: 4) {
-            if bar {
-                tool("house", "Back to Reach") { keyboard = false; model.closeScreen() }
-                // What one finger does, always in sight: a pointer that doesn't move is most often only the other way of touching.
-                HStack(spacing: 2) { way(false, "hand.point.up.left", "Use finger"); way(true, "cursorarrow", "Use mouse") }.padding(2).background(Look.well, in: RoundedRectangle(cornerRadius: 11))
-                tool("keyboard", "Keyboard", on: keyboard) { keyboard.toggle(); if keyboard { close() } }
-                tool("command", "Tools", on: panel) { keyboard = false; withAnimation(Look.ease) { panel.toggle() } }
+    // MARK: sideways
+
+    private func edge(_ w: Double, _ h: Double) -> some View {
+        // On the side without the camera.
+        let camera = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.interfaceOrientation == .landscapeLeft
+        let form = UnevenRoundedRectangle(topLeadingRadius: camera ? 0 : 12, bottomLeadingRadius: camera ? 0 : 12, bottomTrailingRadius: camera ? 12 : 0, topTrailingRadius: camera ? 12 : 0, style: .continuous)
+        return VStack(spacing: 0) {
+            tool("keyboard", "Keyboard", on: typing) { typing.toggle() }
+            tool(model.trackpad ? "cursorarrow" : "hand.point.up.left", model.trackpad ? "Use finger" : "Use mouse") { model.trackpad.toggle(); model.say(model.trackpad ? "Slide to move the mouse, tap to click" : "Tap where you want to click, swipe to scroll") }
+            tool(pilot.zoomed ? "minus.magnifyingglass" : "plus.magnifyingglass", pilot.zoomed ? "Zoom out" : "Zoom in", on: pilot.zoomed) { pilot.zoom() }
+        }
+        .padding(.vertical, 6).background(Look.deck, in: form).shadow(color: .black.opacity(0.5), radius: 8)
+        .frame(width: w, height: max(0, h - (typing ? under : 0)), alignment: camera ? .leading : .trailing)
+    }
+    private func tool(_ icon: String, _ name: String, on: Bool = false, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) { Image(systemName: icon).font(Look.plain(18)).foregroundStyle(on ? Look.ink : Look.text).frame(width: 46, height: 40).background(on ? Look.text : .clear, in: RoundedRectangle(cornerRadius: 8)).frame(width: 56, height: 44).contentShape(Rectangle()) }.buttonStyle(Press()).accessibilityLabel(name).accessibilityIdentifier(name)
+    }
+
+    // MARK: the deck
+
+    private func deck(bottom: Double) -> some View {
+        VStack(spacing: 12) {
+            if !searching { functions; strip }
+            ZStack {
+                switch mode {
+                case .pad: Pad(pilot: pilot)
+                case .keys: Keys(kind: .pc, hold: pilot.hold, nub: pilot.nub, press: typed)
+                case .apps: AppsPanel(model: model, machine: machine, searching: $searching)
+                case .files: FolderPanel(model: model, machine: machine)
+                case .power: power
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity).disabled(!there)
+            if !searching { Tabs(all: [(Mode.pad, "Trackpad"), (.keys, "Keyboard"), (.apps, "Apps"), (.files, "Files")], now: mode) { mode = $0 }.padding(.top, -4) }
+        }
+        .padding(.horizontal, 12).padding(.top, 18).padding(.bottom, bottom).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { Look.deck.overlay(alignment: .top) { UnevenRoundedRectangle(bottomLeadingRadius: 6, bottomTrailingRadius: 6).fill(LinearGradient(colors: [Look.foot, Color(white: 0.15)], startPoint: .top, endPoint: .bottom)).frame(height: 7).padding(.horizontal, 52) } }
+    }
+    private func typed(_ k: Key) {
+        switch k.what {
+        case .text(let s): pilot.type(s)
+        case .key(let v): pilot.press([v])
+        case .chord(let l): pilot.press(l)
+        case .globe: typing = true
+        default: break
+        }
+    }
+
+    private var functions: some View {
+        HStack(spacing: 6) {
+            Button { pilot.press([27]) } label: { Text("esc").font(Look.plain(15)).frame(maxWidth: .infinity).frame(height: 38) }.buttonStyle(Cap(radius: 7)).accessibilityLabel("Escape").accessibilityIdentifier("key Esc")
+            key("backward.end.fill", "Previous song") { machine.press([177]) }
+            key("playpause.fill", "Play or pause") { machine.press([179]) }
+            key("forward.end.fill", "Next song") { machine.press([176]) }
+            key("speaker.minus.fill", "Quieter") { volume(-5) }.buttonRepeatBehavior(.enabled)
+            key("speaker.plus.fill", "Louder") { volume(5) }.buttonRepeatBehavior(.enabled)
+            Button { mode = mode == .power ? .pad : .power } label: { sign("power") }.buttonStyle(Cap(lit: mode == .power, radius: 7)).accessibilityLabel("Power").accessibilityIdentifier("Power")
+        }.disabled(!there)
+    }
+    private func sign(_ icon: String) -> some View { Image(systemName: icon).font(Look.plain(14)).frame(maxWidth: .infinity).frame(height: 38) }
+    private func key(_ icon: String, _ name: String, _ act: @escaping () -> Void) -> some View { Button(action: act) { sign(icon) }.buttonStyle(Cap(radius: 7)).accessibilityLabel(name).accessibilityIdentifier(name) }
+    private func volume(_ by: Int) {
+        machine.volume((machine.status?.volume ?? 50) + by)
+        withAnimation(.easeOut(duration: 0.12)) { louder = true }
+        quiet?.cancel(); let q = DispatchWorkItem { withAnimation(.easeOut(duration: 0.2)) { louder = false } }
+        quiet = q; DispatchQueue.main.asyncAfter(deadline: .now() + 1.1, execute: q)
+    }
+
+    /// A small display in the metal: the windows that are open there, and the volume while it changes.
+    private var strip: some View {
+        let form = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        return ZStack {
+            WindowStrip(machine: machine).opacity(louder ? 0 : 1)
+            if louder {
+                let v = machine.status?.volume ?? 0
+                HStack(spacing: 12) {
+                    Image(systemName: v == 0 ? "speaker.fill" : "speaker.wave.2.fill").font(Look.plain(15)).frame(width: 24)
+                    GeometryReader { g in ZStack(alignment: .leading) { Capsule().fill(Look.raised); Capsule().fill(.white).frame(width: g.size.width * Double(v) / 100) } }.frame(height: 6)
+                    Text("\(v)").font(Look.name(15)).monospacedDigit().frame(width: 32, alignment: .trailing)
+                }.foregroundStyle(.white).padding(.horizontal, 14).accessibilityElement(children: .ignore).accessibilityLabel("Volume \(v)").accessibilityIdentifier("volume")
             }
-            tool(bar ? "chevron.right" : "slider.horizontal.3", bar ? "Hide controls" : "Show controls", quiet: true) { close(); withAnimation(Look.ease) { bar.toggle() } }
         }
-        .padding(5).background(Look.raised.opacity(0.95), in: RoundedRectangle(cornerRadius: 15)).overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(Look.line))
-    }
-    private func tool(_ icon: String, _ name: String, on: Bool = false, quiet: Bool = false, _ act: @escaping () -> Void) -> some View {
-        Button(action: act) {
-            Image(systemName: icon).font(.system(size: 17, weight: .medium)).frame(width: quiet ? 34 : 44, height: 44)
-                .foregroundStyle(on ? Look.back : quiet ? Look.quiet : Look.text).background(on ? Look.accent : .clear, in: RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle())
-        }.buttonStyle(Press()).accessibilityLabel(name).accessibilityIdentifier(name)
-    }
-    private func way(_ mouse: Bool, _ icon: String, _ name: String) -> some View {
-        let on = model.trackpad == mouse
-        return Button { model.trackpad = mouse; model.say(mouse ? "Slide to move the PC's pointer, tap to click" : "Tap where you want to click, swipe to scroll") } label: {
-            Image(systemName: icon).font(.system(size: 16, weight: .medium)).frame(width: 42, height: 40)
-                .foregroundStyle(on ? Look.accent : Look.quiet).background(on ? Look.key : .clear, in: RoundedRectangle(cornerRadius: 9)).contentShape(Rectangle())
-        }.buttonStyle(Press()).accessibilityLabel(name).accessibilityIdentifier(name).accessibilityAddTraits(on ? .isSelected : [])
+        .frame(height: 46).background(Color(white: 0.02), in: form).clipShape(form).overlay(form.strokeBorder(LinearGradient(colors: [.clear, .white.opacity(0.13)], startPoint: .center, endPoint: .bottom), lineWidth: 1))
     }
 
-    /// Keys pressed together, as Windows numbers them: 17 Ctrl, 16 Shift, 18 Alt, 91 Win.
-    private static let shortcuts: [(String, String, [Int])] = [("Copy", "Ctrl C", [17, 67]), ("Paste", "Ctrl V", [17, 86]), ("Undo", "Ctrl Z", [17, 90]), ("Select all", "Ctrl A", [17, 65]),
-        ("Start", "Win", [91]), ("Desktop", "Win D", [91, 68]), ("Close", "Alt F4", [18, 115]), ("Tasks", "Ctrl \u{21E7} Esc", [17, 16, 27])]
-    private var tools: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
-                ForEach(Self.shortcuts, id: \.0) { s in
-                    Button { model.press(s.2); if s.2.contains(91) || s.2.contains(115) { close() } } label: {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(s.1).font(Look.legend(11)).foregroundStyle(Look.quiet).lineLimit(1).minimumScaleFactor(0.7)
-                            Text(s.0).font(.system(size: 13, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
-                        }.padding(.horizontal, 9).frame(maxWidth: .infinity, alignment: .leading).frame(height: 56)
-                    }.buttonStyle(Cap(radius: 9)).accessibilityLabel(s.0).accessibilityIdentifier("do \(s.0)")
+    private var power: some View {
+        GeometryReader { g in
+            let high = min(56, (g.size.height - 4 * 10 - 4) / 5)
+            VStack(spacing: 10) {
+                row("lock", "Lock", "", high) { machine.power(.lock) }
+                row("display", "Screen off", "Keeps running", high) { machine.power(.screenOff) }
+                row("moon", "Sleep", "Reach can't wake it", high) { asks = .sleep }
+                row("arrow.clockwise", "Restart", "", high) { asks = .restart }
+                row("power", "Shut down", "", high) { asks = .shutDown }
+            }
+        }
+    }
+    private func row(_ icon: String, _ name: String, _ note: String, _ high: Double, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            HStack(spacing: 14) { Image(systemName: icon).font(Look.plain(17)).frame(width: 24); Text(name).font(Look.plain(17)); Spacer(); Text(note).font(.system(size: 14)).foregroundStyle(Look.quiet) }.padding(.horizontal, 18).frame(height: high)
+        }.buttonStyle(Cap()).accessibilityIdentifier("do \(name)")
+    }
+}
+private extension View {
+    /// A few words over the picture.
+    func note() -> some View { font(.system(size: 13, weight: .medium)).foregroundStyle(Look.text).padding(.horizontal, 10).padding(.vertical, 6).background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 8)) }
+}
+
+struct WindowStrip: View {
+    @ObservedObject var machine: Machine
+    // Each keeps its place whichever is in front.
+    private var all: [WindowItem] { machine.windows.sorted { $0.id < $1.id } }
+    var body: some View {
+        GeometryReader { g in
+            if all.isEmpty { Text(!machine.there ? "" : machine.person ? "Nothing open" : "Nobody is signed in there").font(Look.plain(14)).foregroundStyle(Look.quiet).frame(width: g.size.width, height: g.size.height) } else {
+                ScrollViewReader { r in
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 4) { ForEach(all) { w in
+                            Button { machine.show(w) } label: {
+                                HStack(spacing: 8) { WindowIcon(icons: machine.icons, window: w, size: 22); if w.front { Text(w.title).font(Look.plain(14)).foregroundStyle(.white).lineLimit(1); Spacer(minLength: 0) } }
+                                    .padding(.horizontal, 9).frame(minWidth: w.front ? 130 : 40, maxWidth: w.front ? .infinity : nil).frame(height: 36).background(w.front ? Look.raised : .clear, in: RoundedRectangle(cornerRadius: 6)).opacity(w.small ? 0.5 : 1).contentShape(Rectangle())
+                            }.buttonStyle(Press()).accessibilityLabel(w.title).accessibilityIdentifier("window \(w.title)").accessibilityAddTraits(w.front ? .isSelected : []).id(w.id)
+                                .contextMenu { Button("Close", systemImage: "xmark", role: .destructive) { machine.close(w) } }
+                        } }.padding(.horizontal, 5).frame(minWidth: g.size.width, minHeight: g.size.height, alignment: .leading)
+                    }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
+                        .onChange(of: all.first { $0.front }?.id) { _, i in if let i { withAnimation(Look.ease) { r.scrollTo(i) } } }
                 }
             }
-            VStack(spacing: 0) {
-                line("macwindow.on.rectangle", "Switch window") { close(); model.loadWindows(); windows = true }
-                Rectangle().fill(Look.line).frame(height: 1)
-                line("iphone.and.arrow.forward", "Paste from this iPhone") { close(); model.sendClip(andPaste: true) }
-            }
-            Picker("Quality", selection: $model.quality) { Text("Automatic").tag(0); Text("Sharp").tag(1); Text("Data saver").tag(2) }.pickerStyle(.segmented)
-            Toggle("Play the PC's sound", isOn: $model.sound).tint(Look.accent)
-            Toggle("Show speed", isOn: $numbers).tint(Look.accent)
-        }.font(.system(size: 15)).foregroundStyle(Look.text).padding(14)
-    }
-    private func line(_ icon: String, _ name: String, _ act: @escaping () -> Void) -> some View {
-        Button(action: act) { HStack(spacing: 12) { Image(systemName: icon).foregroundStyle(Look.quiet).frame(width: 24); Text(name); Spacer() }.frame(height: 44).contentShape(Rectangle()) }.buttonStyle(Press()).accessibilityIdentifier(name)
+        }.animation(Look.ease, value: machine.windows)
     }
 }
 
-struct Desk: UIViewControllerRepresentable {
-    @ObservedObject var model: Model
-    @Binding var keyboard: Bool
-    func makeUIViewController(context: Context) -> DeskController {
-        let c = DeskController(model)
-        c.keyboardClosed = { if keyboard { keyboard = false } }
-        return c
+// MARK: the trackpad
+
+struct Pad: View {
+    @ObservedObject var pilot: Pilot
+    var body: some View {
+        let form = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        ZStack {
+            form.fill(Look.pad).overlay(form.strokeBorder(Color(white: 0.115), lineWidth: 1))
+                .overlay(form.inset(by: 1).stroke(LinearGradient(colors: [.black.opacity(0.35), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.06)), lineWidth: 2))
+                .overlay(alignment: .bottom) { Rectangle().fill(Color(white: 0.115)).frame(width: 1, height: 26) }
+                .background(form.fill(.white.opacity(0.14)).offset(y: 1))
+            Text("Drag to move the mouse, tap to click").font(.system(size: 15)).foregroundStyle(Look.quiet).opacity(pilot.moved ? 0 : 1).animation(.easeOut(duration: 0.3), value: pilot.moved).allowsHitTesting(false).accessibilityHidden(true)
+            Fingers(pilot: pilot).clipShape(form)
+        }
     }
-    func updateUIViewController(_ c: DeskController, context: Context) { c.update(keyboard: keyboard) }
+    struct Fingers: UIViewRepresentable {
+        let pilot: Pilot
+        func makeUIView(context: Context) -> PadView { PadView(pilot) }
+        func updateUIView(_ v: PadView, context: Context) { v.isUserInteractionEnabled = context.environment.isEnabled }
+    }
 }
-
-final class DeskController: UIViewController {
-    private let model: Model, hands = Hands(), surface = Surface(), pointer = UIImageView(), stage = UIView()
-    private var view_ = Viewport(), cursor = Pointer()
-    private var clock: CADisplayLink?, ids: [ObjectIdentifier: Int] = [:], nextId = 0, keyboardHeight = 0.0
-    private let feel = UIImpactFeedbackGenerator(style: .medium)
-    private var said: [String] = []
-    var keyboardClosed: () -> Void = {}
-
-    init(_ m: Model) { model = m; super.init(nibName: nil, bundle: nil) }
+/// Hands every finger on, and shows where it is.
+final class PadView: UIView {
+    private let pilot: Pilot
+    private var lights: [ObjectIdentifier: UIView] = [:]
+    init(_ p: Pilot) {
+        pilot = p; super.init(frame: .zero); isMultipleTouchEnabled = true
+        isAccessibilityElement = true; accessibilityLabel = "Trackpad"; accessibilityIdentifier = "pad"; accessibilityTraits = .allowsDirectInteraction
+    }
     required init?(coder: NSCoder) { fatalError() }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .black
-        stage.layer.addSublayer(model.player.layer); stage.isUserInteractionEnabled = false
-        pointer.isUserInteractionEnabled = false; pointer.layer.magnificationFilter = .trilinear
-        surface.addSubview(stage); surface.addSubview(pointer)
-        surface.isMultipleTouchEnabled = true; surface.clipsToBounds = true
-        surface.isAccessibilityElement = true; surface.accessibilityIdentifier = "desk"; surface.accessibilityLabel = "The PC's screen"
-        surface.accessibilityTraits = .allowsDirectInteraction
-        surface.touched = { [weak self] k, t, e in self?.touched(k, t, e) }
-        surface.typed = { [weak self] in self?.typed($0) }
-        surface.pressed = { [weak self] k, d in self?.pressed(k, d) }
-        surface.closed = { [weak self] in self?.keyboardClosed() }
-        view.addSubview(surface)
-        model.player.onCursor = { [weak self] c in self?.moved(c) }
-        model.player.onShape = { [weak self] in self?.draw() }
-        cursor.screen(model.screen.width, model.screen.height); cursor.came(model.player.place, CACurrentMediaTime())
-        NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
-        for n in [UIApplication.willResignActiveNotification, Rest.began] { NotificationCenter.default.addObserver(self, selector: #selector(away), name: n, object: nil) }
-    }
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        let c = CADisplayLink(target: Weak(self), selector: #selector(Weak.tick)); c.add(to: .main, forMode: .common); clock = c
-    }
-    override func viewDidDisappear(_ animated: Bool) { super.viewDidDisappear(animated); clock?.invalidate(); clock = nil; away() }
-    private final class Weak { weak var c: DeskController?; init(_ c: DeskController) { self.c = c }; @objc func tick() { c?.tick() } }
-
-    override var prefersHomeIndicatorAutoHidden: Bool { true }
-    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
-
-    func update(keyboard: Bool) {
-        hands.mode = model.trackpad ? .trackpad : .touch
-        hands.speedUp = model.pointerSpeed; hands.wheelUp = model.wheelSpeed * (model.wheelTurned ? -1 : 1)
-        view_.picture(Double(model.screen.width), Double(model.screen.height)); cursor.screen(model.screen.width, model.screen.height)
-        if keyboard != surface.isFirstResponder { if keyboard { surface.becomeFirstResponder() } else { surface.resignFirstResponder() } }
-        draw()
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        surface.frame = view.bounds
-        fitIn()
-    }
-    private func fitIn() {
-        // The picture stays clear of the camera and of the keyboard.
-        let s = view.safeAreaInsets, b = view.bounds, sides = b.width > b.height ? max(s.left, s.right) : 0, top = b.width > b.height ? 0 : s.top
-        inset = CGPoint(x: sides, y: top)
-        view_.resize(b.width - sides * 2, b.height - top - max(keyboardHeight, 0))
-        draw()
-    }
-    private var inset = CGPoint.zero
-    @objc private func keyboardMoves(_ n: Notification) {
-        guard let f = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
-        keyboardHeight = max(0, view.bounds.height - view.convert(f, from: nil).minY)
-        UIView.animate(withDuration: 0.25) { self.fitIn() }
-    }
-
-    private func draw() {
-        let s = view_.size
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        stage.frame = CGRect(x: inset.x + view_.x, y: inset.y + view_.y, width: s.width, height: s.height)
-        if model.player.layer.superlayer === stage.layer { model.player.layer.frame = stage.bounds }       // the first page may have it already
-        if cursor.on, let (i, hot) = model.player.shapes[cursor.shape] {
-            // As big as on the PC, but never too small to see.
-            let k = max(view_.scale, 0.45), p = view_.onScreen(pointX: cursor.x, pointY: cursor.y)
-            if pointer.image?.cgImage !== i { pointer.image = UIImage(cgImage: i) }
-            pointer.isHidden = false
-            pointer.frame = CGRect(x: inset.x + p.x - hot.x * k, y: inset.y + p.y - hot.y * k, width: Double(i.width) * k, height: Double(i.height) * k)
-        } else { pointer.isHidden = true }
-        CATransaction.commit()
-        if model.demo { surface.accessibilityValue = "zoom \(String(format: "%.1f", view_.zoom)), at \(pointer.isHidden ? "nowhere" : "\(Int(cursor.x)) \(Int(cursor.y))"), shown \(model.player.total), did \(said.joined(separator: " "))" }
-    }
-    private func moved(_ c: CursorPlace) { let was = cursor; cursor.came(c, CACurrentMediaTime()); if cursor != was { follow(was) } }
-    private func follow(_ was: Pointer) {
-        if hands.mode == .trackpad, view_.zoom > 1, was.x != cursor.x || was.y != cursor.y { view_.follow(pointX: cursor.x, pointY: cursor.y) }
-        draw()
-    }
-
-    // MARK: fingers
-
-    private func touched(_ kind: Surface.Touch, _ touches: Set<UITouch>, _ event: UIEvent?) {
-        model.rest.touched()
-        for t in touches {
-            let key = ObjectIdentifier(t), q = t.location(in: surface), p = Spot(x: q.x - inset.x, y: q.y - inset.y)
-            switch kind {
-            case .down: nextId += 1; ids[key] = nextId; perform(hands.down(nextId, p, t.timestamp))
-            case .move: if let i = ids[key] { perform(hands.move(i, p, t.timestamp)) }
-            case .up: if let i = ids.removeValue(forKey: key) { perform(hands.up(i, p, t.timestamp)) }
-            case .lost: ids = [:]; perform(hands.cancel()); return
-            }
+    override func touchesBegan(_ t: Set<UITouch>, with e: UIEvent?) {
+        for x in t {
+            let v = UIView(frame: CGRect(x: 0, y: 0, width: 46, height: 46)); v.backgroundColor = UIColor(white: 1, alpha: 0.13); v.layer.cornerRadius = 23; v.center = x.location(in: self); v.isUserInteractionEnabled = false
+            addSubview(v); lights[ObjectIdentifier(x)] = v
         }
+        pilot.desk?.padTouched(.down, t, in: self)
     }
-    private func tick() {
-        let t = CACurrentMediaTime(), was = cursor
-        perform(hands.tick(t))
-        if model.demo { draw() } else if cursor.settle(t) { follow(was) }        // in the demo nobody answers
-    }
-    @objc private func away() { ids = [:]; perform(hands.cancel()); surface.letGo() }
+    override func touchesMoved(_ t: Set<UITouch>, with e: UIEvent?) { for x in t { lights[ObjectIdentifier(x)]?.center = x.location(in: self) }; pilot.desk?.padTouched(.move, t, in: self) }
+    override func touchesEnded(_ t: Set<UITouch>, with e: UIEvent?) { gone(t); pilot.desk?.padTouched(.up, t, in: self) }
+    override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent?) { gone(t); pilot.desk?.padTouched(.lost, t, in: self) }
+    private func gone(_ t: Set<UITouch>) { for x in t { if let v = lights.removeValue(forKey: ObjectIdentifier(x)) { UIView.animate(withDuration: 0.22) { v.alpha = 0 } completion: { _ in v.removeFromSuperview() } } } }
+}
 
-    private func perform(_ acts: [Act]) {
-        let l = model.link, t = CACurrentMediaTime()
-        // The pointer is there at once, and not only when the PC has answered.
-        func went(_ p: (x: Int, y: Int)?, _ n: UInt32?) { if let p, let n { cursor.place(p.x, p.y, n, t); draw() } }
-        func place(_ s: Spot?) -> (x: Int, y: Int)? { s.map { view_.onPicture($0) } }
-        for a in acts {
-            if model.demo, a != .held { let n = String("\(a)".prefix { $0 != "(" }); if said.last != n { said.append(n) }; if said.count > 6 { said.removeFirst() } }
-            switch a {
-            case .click(let b, let at): let p = place(at); l?.button(b, down: true, at: p); went(p, l?.button(b, down: false, at: p))
-            case .down(let at): let p = place(at); went(p, l?.button(0, down: true, at: p))
-            case .up(let at): let p = place(at); went(p, l?.button(0, down: false, at: p))
-            case .drag(let to): let p = view_.onPicture(to); went(p, l?.point(p.x, p.y))
-            case .glide(let x, let y):
-                let k = 0.6 / max(view_.scale, 0.3), was = cursor
-                if let n = l?.glide(x * k, y * k) ?? (model.demo ? 1 : nil) { cursor.glide(x * k, y * k, n, t); follow(was) }
-            case .wheel(let x, let y): l?.wheel(x, y)
-            case .pan(let x, let y): view_.pan(x, y); draw()
-            case .zoom(let k, let at): view_.zoom(k, at: at); draw()
-            case .held: feel.impactOccurred()
+// MARK: apps
+
+struct AppsPanel: View {
+    @ObservedObject var model: Model
+    @ObservedObject var machine: Machine
+    @Binding var searching: Bool
+    @State private var text = ""
+    @FocusState private var focused: Bool
+    private var list: [AppItem] {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        if !t.isEmpty { return machine.apps.filter { $0.name.localizedCaseInsensitiveContains(t) } }
+        let f = machine.favourites, k = Set(f.map(\.id)); return f + machine.apps.filter { !k.contains($0.id) }
+    }
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").font(Look.plain(16)).foregroundStyle(Look.quiet)
+                    TextField("", text: $text, prompt: Text("Find an app or game").foregroundStyle(Look.quiet)).font(.system(size: 16)).foregroundStyle(Look.text).focused($focused).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.go).accessibilityIdentifier("find")
+                        .onSubmit { if !text.isEmpty, let a = list.first { start(a) } }
+                    if !text.isEmpty { Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Look.quiet).frame(width: 30, height: 42).contentShape(Rectangle()) }.buttonStyle(Press()).accessibilityLabel("Clear") }
+                }.padding(.leading, 14).padding(.trailing, 6).frame(height: 42).background(Color(white: 0.105), in: RoundedRectangle(cornerRadius: 9)).contentShape(Rectangle()).onTapGesture { focused = true }
+                if searching { Button("Done") { focused = false }.font(Look.plain(16)).foregroundStyle(Look.text).frame(height: 42).padding(.horizontal, 6).accessibilityIdentifier("find done") }
             }
+            ScrollView {
+                if list.isEmpty { Nothing(icon: "magnifyingglass", text: machine.apps.isEmpty ? "The PC's apps appear here in a moment." : "Nothing is called that there.") }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4, alignment: .top), count: 4), spacing: 16) {
+                    ForEach(list) { a in
+                        Button { start(a) } label: {
+                            VStack(spacing: 7) { AppIcon(icons: machine.icons, app: a, size: 54); Text(a.name).font(.system(size: 13)).foregroundStyle(Look.text).lineLimit(1) }.frame(maxWidth: .infinity).contentShape(Rectangle())
+                        }.buttonStyle(Nudge()).accessibilityLabel(a.name).accessibilityIdentifier("app \(a.name)").appMenu(machine, a)
+                    }
+                }.padding(.top, 18).padding(.bottom, 12)
+            }.scrollIndicators(.hidden).scrollDismissesKeyboard(.never)
         }
+        .onChange(of: focused) { _, f in withAnimation(Look.ease) { searching = f } }.onDisappear { searching = false }
     }
-
-    // MARK: keys
-
-    private func typed(_ s: String) { model.link?.text(s); if model.demo { said.append("typed"); draw() } }
-    private func pressed(_ vk: Int, _ down: Bool) { model.link?.key(vk, down: down); if model.demo, down { said.append("key\(vk)"); draw() } }
+    private func start(_ a: AppItem) { machine.start(a); if model.demo { model.say("\(a.name) starts") }; focused = false; text = "" }
+}
+extension View {
+    /// Held: whether it stands ready at the front.
+    func appMenu(_ m: Machine, _ a: AppItem) -> some View {
+        contextMenu { let on = m.pinned.contains(a.id); Button(on ? "Don't keep at the front" : "Keep at the front", systemImage: on ? "pin.slash" : "pin") { m.pin(a) } }
+    }
 }

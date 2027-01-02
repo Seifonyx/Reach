@@ -8,7 +8,7 @@ final class Surface: UIView, UIKeyInput {
     var typed: (String) -> Void = { _ in }
     var pressed: (Int, Bool) -> Void = { _, _ in }
     var closed: () -> Void = {}
-    private lazy var bar = KeyBar { [weak self] in self?.pressed($0, $1) }
+    private lazy var bar = KeyBar({ [weak self] in self?.pressed($0, $1) }, close: { [weak self] in _ = self?.resignFirstResponder() })
 
     override func touchesBegan(_ t: Set<UITouch>, with e: UIEvent?) { touched(.down, t, e) }
     override func touchesMoved(_ t: Set<UITouch>, with e: UIEvent?) { touched(.move, t, e) }
@@ -48,14 +48,14 @@ final class Surface: UIView, UIKeyInput {
 
 /// The keys a phone's keyboard doesn't have. Ctrl, Alt, Shift and Win stay down for the next key.
 final class KeyBar: UIInputView {
-    private let press: (Int, Bool) -> Void
+    private let press: (Int, Bool) -> Void, close: () -> Void
     private var held: [Int: UIButton] = [:]
-    private static let keys: [(String, String, Int)] = [("Esc", "", 27), ("Tab", "", 9), ("Ctrl", "", 17), ("Alt", "", 18), ("Win", "", 91), ("Shift", "", 16),
+    private static let keys: [(String, String, Int)] = [("Hide keyboard", "keyboard.chevron.compact.down", 0), ("Esc", "", 27), ("Tab", "", 9), ("Ctrl", "", 17), ("Alt", "", 18), ("Win", "", 91), ("Shift", "", 16),
         ("Left", "arrow.left", 37), ("Down", "arrow.down", 40), ("Up", "arrow.up", 38), ("Right", "arrow.right", 39), ("Del", "", 46), ("Home", "", 36), ("End", "", 35), ("Page up", "", 33), ("Page down", "", 34)]
         + (1...12).map { ("F\($0)", "", 111 + $0) }
 
-    init(_ press: @escaping (Int, Bool) -> Void) {
-        self.press = press
+    init(_ press: @escaping (Int, Bool) -> Void, close: @escaping () -> Void) {
+        self.press = press; self.close = close
         super.init(frame: CGRect(x: 0, y: 0, width: 300, height: 52), inputViewStyle: .keyboard)
         allowsSelfSizing = false
         let row = UIStackView(); row.spacing = 6; row.translatesAutoresizingMaskIntoConstraints = false
@@ -80,6 +80,7 @@ final class KeyBar: UIInputView {
 
     @objc private func tapped(_ b: UIButton) {
         let vk = b.tag
+        if vk == 0 { close(); return }
         guard [16, 17, 18, 91].contains(vk) else { press(vk, true); press(vk, false); used(); return }
         if held[vk] != nil { light(b, false); held[vk] = nil; press(vk, false) } else { light(b, true); held[vk] = b; press(vk, true) }
     }

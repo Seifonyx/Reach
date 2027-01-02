@@ -1,230 +1,333 @@
 import SwiftUI
 
-/// The PC on its desk: its screen, what is open on it, and the keys that need no look at it.
+/// Where Reach begins: the PCs on their shelves, what came from them, and the settings.
 struct HomeView: View {
     @ObservedObject var model: Model
-    @State private var asks: Power?
-    private var there: Bool { model.state == .connected }
-    private var person: Bool { there && model.status?.nobody != true }
-    private let four = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+    @Binding var tab: Tab
+    enum Tab: Hashable { case pcs, files, settings }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    VStack(alignment: .leading, spacing: 16) { head; monitor; if there { keys } }
-                    if person { apps; files; clipboard }
+        VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                switch tab {
+                case .pcs: ShelvesView(model: model)
+                case .files: ReceivedView(model: model)
+                case .settings: SettingsView(model: model, guardian: model.guardian)
                 }
-                .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 32).frame(maxWidth: 560).frame(maxWidth: .infinity)
+                // What is scrolled away fades out under the clock.
+                LinearGradient(colors: [Look.wallTop, Look.wallTop.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 12).allowsHitTesting(false)
             }
-            .background(Look.back.ignoresSafeArea())
-            .overlay { GeometryReader { g in Look.back.frame(height: g.safeAreaInsets.top).offset(y: -g.safeAreaInsets.top) }.allowsHitTesting(false) }       // nothing runs under the clock
-            .toolbar(.hidden, for: .navigationBar)
-            .background { if model.demo { Color.clear.accessibilityElement().accessibilityIdentifier("sound check").accessibilityValue(model.heard) } }
-            .refreshable { model.loadWindows(); model.loadApps(); model.glance(true) }
-            .onAppear { model.glance(true); model.loadWindows() }.onDisappear { model.glance(false) }
-            .onChange(of: model.status?.front) { model.loadWindows() }
+            Tabs(all: [(Tab.pcs, "PCs"), (.files, "Files"), (.settings, "Settings")], now: tab) { tab = $0 }
+                .padding(.top, 10).padding(.horizontal, 24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+                .background { Look.deck.ignoresSafeArea().shadow(color: .black.opacity(0.35), radius: 9, y: -4) }
         }
-        .confirmationDialog(question, isPresented: Binding(get: { asks != nil }, set: { if !$0 { asks = nil } }), titleVisibility: .visible, presenting: asks) { p in
-            Button(name(p), role: p == .sleep ? nil : .destructive) { model.power(p) }
-        } message: { p in Text(p == .sleep ? "You can't wake it from here. Someone has to press a key on the PC." : p == .restart ? "Unsaved work on the PC may be lost. Reach is back after about a minute." : "Unsaved work on the PC may be lost, and someone has to turn it on again.") }
+        .background { Look.wall.ignoresSafeArea() }
+        .background { if model.demo { Color.clear.accessibilityElement().accessibilityIdentifier("sound check").accessibilityValue(model.heard) } }
     }
-    private var question: String { switch asks { case .sleep: "Put the PC to sleep?"; case .restart: "Restart the PC?"; default: "Shut the PC down?" } }
-    private func name(_ p: Power) -> String { switch p { case .sleep: "Sleep"; case .restart: "Restart"; default: "Shut down" } }
+}
 
-    private var head: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(model.pc?.name ?? "").font(Look.name(22)).foregroundStyle(Look.text).lineLimit(1).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
-                HStack(spacing: 8) {
-                    Circle().fill(there ? Look.good : model.state == .off ? Look.quiet.opacity(0.5) : Look.accent).frame(width: 7, height: 7)
-                    Text(line).font(.system(size: 14)).monospacedDigit().foregroundStyle(Look.quiet).accessibilityIdentifier("state")
-                }
+/// The name of a page, and maybe one key beside it.
+struct Title<End: View>: View {
+    let text: String
+    @ViewBuilder var end: End
+    var body: some View {
+        HStack { Text(text).font(Look.name(30)).foregroundStyle(Look.text).accessibilityAddTraits(.isHeader); Spacer(); end }.padding(.horizontal, 20).frame(height: 60)
+    }
+}
+
+// MARK: the shelves
+
+struct ShelvesView: View {
+    @ObservedObject var model: Model
+    @State private var adds = false
+    @State private var menu: Machine?
+    @State private var silent: Machine?
+    private var rest: [[Machine]] { let l = Array(model.machines.dropFirst()); return stride(from: 0, to: l.count, by: 2).map { Array(l[$0..<min($0 + 2, l.count)]) } }
+
+    var body: some View {
+        ScrollViewReader { r in
+            ScrollView {
+                VStack(spacing: 0) {
+                    Title(text: "Your PCs") {
+                        Button { model.pairProblem = nil; adds = true } label: { Image(systemName: "plus").font(Look.plain(18)).frame(width: 44, height: 40) }.buttonStyle(Cap()).accessibilityLabel("Add a PC").accessibilityIdentifier("add")
+                    }
+                    if let m = model.machines.first { MainShelf(model: model, machine: m, open: open) { menu = m }.id(m.id).padding(.top, 8) } else { empty }
+                    ForEach(rest, id: \.first!.id) { two in PairShelf(model: model, two: two, open: open) { menu = $0 }.id(two[0].id).padding(.top, 34) }
+                    if let m = model.machines.first { AppShelf(model: model, machine: m).padding(.top, 34) }
+                }.padding(.bottom, 40)
             }
-            Spacer(minLength: 0)
-            NavigationLink { SettingsView(model: model) } label: { Image(systemName: "gearshape").font(.system(size: 18, weight: .medium)).foregroundStyle(Look.quiet).frame(width: 44, height: 44, alignment: .topTrailing).contentShape(Rectangle()) }
-                .padding(.top, 4).accessibilityLabel("Settings").accessibilityIdentifier("settings")
+            .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
+            .refreshable { model.again(); model.glance(true) }
+            .onAppear {
+                model.glance(true)
+                if model.stage == .closing, let m = model.now, let i = model.machines.firstIndex(where: { $0 === m }), i > 0 { r.scrollTo(model.machines[i - (i + 1) % 2].id, anchor: .center) }
+            }
+            .onDisappear { model.glance(false) }
+            .sheet(isPresented: $adds) { AddView(model: model) { m in adds = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { withAnimation(Look.ease) { r.scrollTo(m.id, anchor: .bottom) } } } }
+            .sheet(item: $menu) { MachineView(model: model, machine: $0) { m in menu = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { open(m) } } }
+            .sheet(item: $silent) { m in SilentView(machine: m) { silent = nil } }
+        }
+    }
+    private func open(_ m: Machine) {
+        // Still looking: the small laptop opens and says so. Nobody there: say what to do about it.
+        if m.there || !m.missed && m.state != .off && !m.asleep { model.enter(m) } else { silent = m }
+    }
+    private var empty: some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: 90)
+            Drawing(laptop: true, width: 250, aspect: 1.6) { Color.clear }
+            Rectangle().fill(Look.shelf).frame(height: 30).overlay(alignment: .top) { Rectangle().fill(Look.edge).frame(height: 1) }.shadow(color: .black.opacity(0.4), radius: 9, y: 9)
+            Text("Pair your first PC").font(Look.name(20)).foregroundStyle(Look.text).padding(.top, 36)
+            Text("Open Reach on the PC and choose Pair an iPhone. You do this once for each PC, at home or away.").font(.system(size: 16)).foregroundStyle(Look.quiet).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).padding(.top, 8).padding(.horizontal, 36)
+            Button("Type its code") { model.pairProblem = nil; adds = true }.buttonStyle(Main(wide: false)).padding(.top, 20).accessibilityIdentifier("pair first")
+        }
+    }
+}
+
+/// A PC as it stands there: a laptop, or a screen on its foot.
+struct Drawing<Inside: View>: View {
+    let laptop: Bool, width: Double, aspect: Double
+    @ViewBuilder var inside: Inside
+    private var small: Bool { width < 220 }
+    private var rim: Double { small ? 5 : 7 }
+    private func metal(_ a: Double, _ b: Double, _ c: Double) -> LinearGradient { LinearGradient(stops: [.init(color: Color(white: a), location: 0), .init(color: Color(white: b), location: 0.14), .init(color: Color(white: b * 0.85), location: 0.55), .init(color: Color(white: c), location: 1)], startPoint: .top, endPoint: .bottom) }
+    var body: some View {
+        VStack(spacing: 0) {
+            let round = small ? 7.0 : 12.0, lid = UnevenRoundedRectangle(topLeadingRadius: round, bottomLeadingRadius: laptop ? 0 : round, bottomTrailingRadius: laptop ? 0 : round, topTrailingRadius: round, style: .continuous)
+            ZStack {
+                Color(white: 0.024)
+                // The dark glass catches a little light.
+                GeometryReader { g in Path { p in let w = g.size.width, h = g.size.height; p.move(to: .zero); p.addLine(to: CGPoint(x: w * 0.44, y: 0)); p.addLine(to: CGPoint(x: w * 0.2, y: h)); p.addLine(to: CGPoint(x: 0, y: h)) }.fill(.white.opacity(0.055)) }
+                inside
+            }
+            .frame(width: width, height: (width / aspect).rounded()).clipShape(RoundedRectangle(cornerRadius: small ? 2 : 4))
+            .padding(rim).background(Color(white: 0.045), in: lid).overlay(lid.stroke(Color(white: 0.34), lineWidth: 1))
+            if laptop {
+                let k = width / 300
+                UnevenRoundedRectangle(topLeadingRadius: 2, bottomLeadingRadius: 12 * k, bottomTrailingRadius: 12 * k, topTrailingRadius: 2, style: .continuous).fill(metal(0.5, 0.34, 0.16)).frame(width: width + 58 * k, height: max(8, 15 * k))
+                    .overlay(alignment: .top) { UnevenRoundedRectangle(bottomLeadingRadius: 5 * k, bottomTrailingRadius: 5 * k).fill(Color(white: 0.18)).frame(width: 62 * k, height: 5 * k) }
+            } else {
+                let k = width / 150
+                Rectangle().fill(LinearGradient(colors: [Color(white: 0.15), Color(white: 0.25), Color(white: 0.21)], startPoint: .top, endPoint: .bottom)).frame(width: 30 * k, height: 26 * min(k, 1.3))
+                UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3).fill(metal(0.47, 0.29, 0.23)).frame(width: 82 * k, height: 6)
+            }
+        }
+    }
+}
+/// A PC with its own screen on it. From here it grows when it is opened.
+struct Standing: View {
+    @ObservedObject var model: Model
+    @ObservedObject var machine: Machine
+    let width: Double
+    var body: some View {
+        let s = machine.screen
+        Drawing(laptop: machine.laptop, width: width, aspect: s.width > 0 && s.height > 0 ? min(2.4, max(1.2, Double(s.width) / Double(s.height))) : 16 / 9) {
+            Glass(player: machine.player, mine: model.stage == .home || model.now !== machine).opacity(machine.there && machine.pictured ? 1 : 0).animation(.easeOut(duration: 0.25), value: machine.pictured)
+                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { if model.stage != .opening { model.spots[machine.id] = $0 } }
+        }
+    }
+}
+
+struct Slab<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        content.frame(maxWidth: 560).frame(maxWidth: .infinity).background(Look.shelf).overlay(alignment: .top) { Rectangle().fill(Look.edge).frame(height: 1) }
+            .background { Rectangle().fill(.black.opacity(0.6)).offset(y: 2).shadow(color: .black.opacity(0.55), radius: 10, y: 10) }
+    }
+}
+/// What is written on the shelf's edge: whose place it is, and how it is.
+struct Plaque: View {
+    @ObservedObject var machine: Machine
+    let open: () -> Void, menu: () -> Void
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: open) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(machine.name).font(Look.name(18)).foregroundStyle(Look.text).lineLimit(1).truncationMode(.tail)
+                    HStack(spacing: 7) {
+                        Circle().fill(machine.there ? Look.good : Look.ink).overlay { if !machine.there { Circle().strokeBorder(Look.quiet.opacity(0.7), lineWidth: 1.5) } }.frame(width: 7, height: 7)
+                        Text(line).font(.system(size: 14)).monospacedDigit().foregroundStyle(Look.quiet).lineLimit(1).minimumScaleFactor(0.85)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).frame(height: 46).contentShape(Rectangle())
+            }.buttonStyle(Press()).accessibilityIdentifier("name \(machine.name)")
+            Button(action: menu) { Image(systemName: "ellipsis").font(Look.plain(17)).foregroundStyle(Look.quiet).frame(width: 44, height: 46).contentShape(Rectangle()) }.buttonStyle(Press()).accessibilityLabel("More for \(machine.name)").accessibilityIdentifier("more \(machine.name)")
         }
     }
     private var line: String {
-        switch model.state {
-        case .off: return "Not connected"
-        case .looking: return "Connecting"
-        case .interrupted: return "Connection lost"
+        switch machine.state {
+        case .off: return machine.asleep ? "Asleep" : machine.ended == nil ? "Not connected" : "Ended by the PC"
+        case .looking, .interrupted: return machine.asleep ? "Asleep" : machine.missed ? "Asleep or off" : machine.state == .looking ? "Connecting" : "Connection lost"
         case .connected:
-            var s = [model.far ? "From outside" : "At home"]
-            if let b = model.status?.battery { s.append("\(b)%" + (model.status?.charging == true ? " and charging" : "")) }
-            if model.status?.nobody == true { s.append("nobody signed in") } else if model.status?.locked == true { s.append("locked") }
+            var s = [machine.far ? "On, away" : "On, at home"]
+            if machine.status?.nobody == true { s.append("not signed in") } else if machine.status?.locked == true { s.append("locked") } else if let b = machine.status?.battery { s.append("\(b)%") }
             return s.joined(separator: ", ")
         }
     }
+}
 
-    // MARK: the monitor
-
-    private var monitor: some View {
+/// The main PC, with the keys that need no look at its screen.
+struct MainShelf: View {
+    @ObservedObject var model: Model
+    @ObservedObject var machine: Machine
+    let open: (Machine) -> Void, menu: () -> Void
+    @State private var sends = false
+    var body: some View {
         VStack(spacing: 0) {
-            ZStack {
-                Look.well
-                Glass(player: model.player).opacity(there && model.pictured ? 1 : 0)
-                if !there || !model.pictured { sign }
-            }
-            .aspectRatio(model.screen.width > 0 && model.screen.height > 0 ? Double(model.screen.width) / Double(model.screen.height) : 16 / 9, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .contentShape(Rectangle()).onTapGesture { if there { model.openScreen() } }
-            .accessibilityElement(children: there ? .ignore : .contain).accessibilityLabel("The PC's screen")
-            if there { taskbar } else { Color.clear.frame(height: 8) }
-        }
-        .padding([.horizontal, .top], 8).background(Look.raised, in: RoundedRectangle(cornerRadius: 18)).overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Look.line))
-    }
-    /// What the monitor says while it has no picture.
-    private var sign: some View {
-        VStack(spacing: 12) {
-            switch model.state {
-            case .off:
-                Text("No signal").font(Look.name(17)).foregroundStyle(Look.text)
-                if let e = model.ended { Text(e).font(.system(size: 14)).foregroundStyle(Look.quiet).multilineTextAlignment(.center) }
-                Button("Connect") { model.connect() }.buttonStyle(Main(wide: false)).accessibilityIdentifier("open")
-            case .connected: Text("Tap to open").font(.system(size: 14)).foregroundStyle(Look.quiet)
-            default:
-                ProgressView().tint(Look.quiet)
-                Text(model.trouble ?? (model.state == .interrupted ? "Trying again" : "Looking for your PC")).font(.system(size: 14)).foregroundStyle(Look.quiet).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                Button("Stop") { model.disconnect() }.font(.system(size: 14, weight: .medium)).foregroundStyle(Look.text).frame(minWidth: 60, minHeight: 32)
-            }
-        }.padding(16)
-    }
-    /// The windows that are really open there, the one in front marked as Windows marks it.
-    private var taskbar: some View {
-        HStack(spacing: 8) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 2) {
-                    ForEach(model.windows) { w in
-                        Button { model.show(w) } label: {
-                            WindowIcon(icons: model.icons, window: w, size: 26).opacity(w.small ? 0.45 : 1).frame(width: 42, height: 44)
-                                .overlay(alignment: .bottom) { Capsule().fill(w.front ? Look.accent : Look.quiet.opacity(0.35)).frame(width: w.front ? 16 : 5, height: 3).padding(.bottom, 2) }
-                        }
-                        .buttonStyle(Press()).accessibilityLabel(w.title).accessibilityValue(w.front ? "In front" : "")
-                        .contextMenu { Text(w.title); Button("Close window", systemImage: "xmark", role: .destructive) { model.close(w) } }
+            Button { open(machine) } label: { Standing(model: model, machine: machine, width: 300) }.buttonStyle(Nudge()).accessibilityLabel("Open \(machine.name)").accessibilityIdentifier("open")
+            Slab {
+                VStack(spacing: 8) {
+                    Plaque(machine: machine, open: { open(machine) }, menu: menu).padding(.trailing, -12)
+                    HStack(spacing: 8) {
+                        key("lock", "Lock") { machine.power(.lock) }.disabled(!machine.there)
+                        Button { machine.mute() } label: { Legend(icon: machine.status?.muted == true ? "speaker.slash" : "speaker.wave.2", name: "Mute") }.buttonStyle(Cap(lit: machine.status?.muted == true)).accessibilityIdentifier("Mute").disabled(!machine.person)
+                        key("square.and.arrow.up", "Send") { sends = true }.disabled(!machine.person)
+                        key("doc.on.clipboard", "Clipboard") { machine.sendClip() }.disabled(!machine.person).accessibilityHint("Puts what you copied on this iPhone on the PC's clipboard")
                     }
-                    if model.windows.isEmpty { Text(person ? "Nothing open" : "Sign in on its screen").font(.system(size: 14)).foregroundStyle(Look.quiet).padding(.leading, 6) }
-                }
-            }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            Button { model.openScreen() } label: { Text("Open") }.buttonStyle(Main(wide: false)).accessibilityLabel("Open the screen").accessibilityIdentifier("open")
-        }.padding(.leading, 2).frame(height: 58)
-    }
-
-    // MARK: the keys
-
-    private var keys: some View {
-        VStack(spacing: 10) {
-            if person {
-                Fader(value: model.status?.volume ?? 0, muted: model.status?.muted == true) { model.volume($0) }
-                LazyVGrid(columns: four, spacing: 8) {
-                    key("backward.fill", "Back") { model.media(177) }
-                    key("playpause.fill", "Play") { model.media(179) }
-                    key("forward.fill", "Next") { model.media(176) }
-                    Button { model.mute() } label: { Legend(icon: "speaker.slash.fill", name: "Mute") }.buttonStyle(Cap(lit: model.status?.muted == true)).accessibilityIdentifier("Mute")
-                    key("lock.fill", "Lock") { model.power(.lock) }
-                    key("display", "Screen off") { model.power(.screenOff) }
-                    key("moon.fill", "Sleep") { asks = .sleep }
-                    power
-                }
-            } else { LazyVGrid(columns: four, spacing: 8) { key("moon.fill", "Sleep") { asks = .sleep }; power } }
-        }
+                }.padding(.horizontal, 20).padding(.top, 9).padding(.bottom, 16)
+            }
+        }.sending(machine, $sends)
     }
     private func key(_ icon: String, _ name: String, _ act: @escaping () -> Void) -> some View { Button(action: act) { Legend(icon: icon, name: name) }.buttonStyle(Cap()).accessibilityIdentifier(name) }
-    private var power: some View {
-        Menu {
-            Button("Disconnect this iPhone", systemImage: "iphone.slash") { model.disconnect() }
-            Divider()
-            Button("Restart", systemImage: "arrow.clockwise") { asks = .restart }; Button("Shut down", systemImage: "power", role: .destructive) { asks = .shutDown }
-        } label: { Legend(icon: "power", name: "Power") }.buttonStyle(Cap()).accessibilityIdentifier("power")
-    }
-
-    // MARK: apps, files, clipboard
-
-    private var apps: some View {
-        Part(title: "Apps and games") { NavigationLink("All") { AppsView(model: model) }.frame(minWidth: 44, minHeight: 28, alignment: .trailing).accessibilityIdentifier("all apps") } content: {
-            if model.favourites.isEmpty { Text("What you start stands here next time.").font(.system(size: 15)).foregroundStyle(Look.quiet) }
-            else { AppGrid(model: model, apps: model.favourites) }
-        }
-    }
-    private var files: some View {
-        Part(title: "Files") { NavigationLink(busy.isEmpty ? "All" : busy) { FilesView(model: model, path: "", title: "Files") }.monospacedDigit().frame(minWidth: 44, minHeight: 28, alignment: .trailing).accessibilityIdentifier("files") } content: {
-            LazyVGrid(columns: four, spacing: 8) {
-                ForEach(model.places) { f in NavigationLink { FilesView(model: model, path: f.path, title: f.name) } label: { Legend(icon: Self.sign(f.name), name: f.name) }.buttonStyle(Cap()).accessibilityIdentifier("folder \(f.name)") }
-            }
-        }
-    }
-    private static func sign(_ n: String) -> String { switch n { case "Desktop": "menubar.dock.rectangle"; case "Downloads": "arrow.down.to.line"; case "Documents": "doc.text"; case "Pictures": "photo"; case "Videos": "film"; case "Music": "music.note"; default: "folder" } }
-    private var busy: String {
-        guard let t = model.transfers.first(where: { $0.state == .running }) else { return "" }
-        return (t.incoming ? "Getting" : "Sending") + (t.size > 0 ? " \(t.done * 100 / t.size)%" : "")
-    }
-    private var clipboard: some View {
-        Part(title: "Clipboard") { Text(model.share ? "Shared by itself" : "") } content: {
-            HStack(spacing: 8) {
-                Button { model.sendClip() } label: { Label("Send to PC", systemImage: "arrow.up").font(.system(size: 15, weight: .medium)).frame(maxWidth: .infinity).frame(height: 48) }.buttonStyle(Cap()).accessibilityIdentifier("send clipboard")
-                Button { model.fetchClip() } label: { Label("Get from PC", systemImage: "arrow.down").font(.system(size: 15, weight: .medium)).frame(maxWidth: .infinity).frame(height: 48) }.buttonStyle(Cap()).accessibilityIdentifier("get clipboard")
+}
+/// Two more of them side by side.
+struct PairShelf: View {
+    @ObservedObject var model: Model
+    let two: [Machine]
+    let open: (Machine) -> Void, menu: (Machine) -> Void
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .bottom, spacing: 0) {
+                ForEach(two) { m in Button { open(m) } label: { Standing(model: model, machine: m, width: m.laptop ? 134 : 145) }.buttonStyle(Nudge()).accessibilityLabel("Open \(m.name)").accessibilityIdentifier("open \(m.name)").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, m.laptop ? 16 : 20) }
+                if two.count < 2 { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+            }.frame(maxWidth: 560)
+            Slab {
+                HStack(spacing: 0) {
+                    ForEach(two) { m in Plaque(machine: m, open: { open(m) }, menu: { menu(m) }).padding(.leading, 20).padding(.trailing, 2).frame(maxWidth: .infinity).overlay(alignment: .leading) { if m !== two[0] { Rectangle().fill(Look.ink).frame(width: 1).overlay(alignment: .trailing) { Rectangle().fill(.white.opacity(0.07)).frame(width: 1).offset(x: 1) } } } }
+                    if two.count < 2 { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+                }.padding(.top, 9).padding(.bottom, 11)
             }
         }
     }
 }
-
-struct AppGrid: View {
+/// What is started most on the main PC stands ready.
+struct AppShelf: View {
     @ObservedObject var model: Model
-    let apps: [AppItem]
+    @ObservedObject var machine: Machine
+    private var four: [AppItem] { Array(machine.favourites.prefix(4)) }
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 70, maximum: 110), spacing: 8, alignment: .top)], spacing: 18) {
-            ForEach(apps) { a in
-                Button { model.start(a) } label: {
-                    VStack(spacing: 7) { AppIcon(icons: model.icons, app: a); Text(a.name).font(.system(size: 12)).foregroundStyle(Look.text).lineLimit(2).multilineTextAlignment(.center) }.frame(maxWidth: .infinity).contentShape(Rectangle())
-                }
-                .buttonStyle(Press()).accessibilityLabel(a.name)
-                .contextMenu {
-                    Button("Start", systemImage: "play") { model.start(a, look: false) }
-                    Button(model.pinned.contains(a.id) ? "Don't keep on first page" : "Keep on first page", systemImage: model.pinned.contains(a.id) ? "pin.slash" : "pin") { model.pin(a) }
+        if machine.person, !four.isEmpty {
+            VStack(spacing: 0) {
+                HStack(alignment: .bottom, spacing: 0) {
+                    ForEach(four) { a in
+                        Button { start(a) } label: { AppIcon(icons: machine.icons, app: a, size: 50).frame(maxWidth: .infinity).contentShape(Rectangle()) }.buttonStyle(Nudge()).accessibilityLabel("Start \(a.name)").accessibilityIdentifier("start \(a.name)").appMenu(machine, a)
+                    }
+                    ForEach(four.count..<4, id: \.self) { _ in Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+                }.padding(.horizontal, 12).padding(.bottom, 3).frame(maxWidth: 560)
+                Slab {
+                    HStack(spacing: 0) {
+                        ForEach(four) { a in Text(a.name).font(Look.plain(13)).foregroundStyle(Look.text).lineLimit(1).padding(.horizontal, 3).frame(maxWidth: .infinity).accessibilityHidden(true) }
+                        ForEach(four.count..<4, id: \.self) { _ in Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+                    }.padding(.horizontal, 12).frame(height: 40)
                 }
             }
         }
     }
+    private func start(_ a: AppItem) { machine.start(a); model.enter(machine) }
 }
 
-struct AppsView: View {
+// MARK: one PC
+
+struct MachineView: View {
     @ObservedObject var model: Model
-    @State private var text = ""
-    private var shown: [AppItem] { text.isEmpty ? model.apps : model.apps.filter { $0.name.localizedCaseInsensitiveContains(text) } }
+    @ObservedObject var machine: Machine
+    let open: (Machine) -> Void
+    @State private var asks: Power?
+    @State private var removes = false
+    @State private var sends = false
+    @Environment(\.dismiss) private var dismiss
     var body: some View {
-        ScrollView {
-            if model.apps.isEmpty { Nothing(icon: "square.grid.2x2", text: "The PC's apps appear here once it is connected.") }
-            else if shown.isEmpty { Nothing(icon: "magnifyingglass", text: "No app is called that.") }
-            else { AppGrid(model: model, apps: shown).padding(16) }
+        VStack(spacing: 0) {
+            line("display", "Open") { open(machine) }
+            if machine.person { line("square.and.arrow.up", "Send photos or files") { sends = true } }
+            if machine.there {
+                line("lock", "Lock") { machine.power(.lock); dismiss() }
+                line("moon", "Sleep") { asks = .sleep }
+                line("arrow.clockwise", "Restart") { asks = .restart }
+                line("power", "Shut down") { asks = .shutDown }
+            }
+            if machine.state != .off { line("iphone.slash", "Disconnect") { machine.disconnect(); dismiss() } }
+            if model.machines.first !== machine { line("arrow.up.to.line", "Put on the top shelf") { dismiss(); model.first(machine) } }
+            Button { removes = true } label: { Row(icon: "trash", name: "Remove from this iPhone", colour: Look.bad) }.buttonStyle(Press()).lined(true).accessibilityIdentifier("remove")
         }
-        .scrollDismissesKeyboard(.immediately)
-        .background(Look.back.ignoresSafeArea()).navigationTitle("Apps and games").navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
+        .plate(machine.name).asking($asks, machine) { dismiss() }.sending(machine, $sends)
+        .confirmationDialog("Remove \(machine.name)?", isPresented: $removes, titleVisibility: .visible) { Button("Remove", role: .destructive) { dismiss(); model.forget(machine) } } message: { Text("To use it again from this iPhone, you'd pair it with a new code.") }
+    }
+    private func line(_ icon: String, _ name: String, _ act: @escaping () -> Void) -> some View { Button(action: act) { Row(icon: icon, name: name) }.buttonStyle(Press()).lined().accessibilityIdentifier("do \(name)") }
+}
+/// Nobody answers there.
+struct SilentView: View {
+    @ObservedObject var machine: Machine
+    let done: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(machine.trouble ?? machine.ended.map { $0 + "." } ?? (machine.state == .off && !machine.asleep ? "It's paired, but not connected right now." : "Reach can't wake a sleeping PC. Press a key on it, and it comes back here by itself."))
+                .font(.system(size: 16)).foregroundStyle(Look.text.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
+            Button(machine.state == .off ? "Connect" : "Look again") { machine.again(); done() }.buttonStyle(Main()).accessibilityIdentifier("again")
+        }.padding(.horizontal, 20).padding(.bottom, 8).plate(machine.state == .off && !machine.asleep ? machine.name : machine.asleep ? "\(machine.name) is asleep" : "\(machine.name) doesn't answer")
     }
 }
+/// What can't be taken back is asked about once.
+struct Asking: ViewModifier {
+    @Binding var asks: Power?
+    let machine: Machine, done: () -> Void
+    func body(content: Content) -> some View {
+        content.confirmationDialog(asks == .sleep ? "Put \(machine.name) to sleep?" : asks == .restart ? "Restart \(machine.name)?" : "Shut \(machine.name) down?", isPresented: Binding(get: { asks != nil }, set: { if !$0 { asks = nil } }), titleVisibility: .visible, presenting: asks) { p in
+            Button(p == .sleep ? "Sleep" : p == .restart ? "Restart" : "Shut down", role: p == .sleep ? nil : .destructive) { machine.power(p); done() }
+        } message: { p in Text(p == .sleep ? "You can't wake it from here. Someone has to press a key on the PC." : p == .restart ? "Unsaved work on the PC may be lost. Reach is back after about a minute." : "Unsaved work on the PC may be lost, and someone has to turn it on again.") }
+    }
+}
+extension View { func asking(_ p: Binding<Power?>, _ m: Machine, done: @escaping () -> Void = {}) -> some View { modifier(Asking(asks: p, machine: m, done: done)) } }
 
-struct WindowsView: View {
+// MARK: one more PC
+
+struct AddView: View {
     @ObservedObject var model: Model
-    var chosen: () -> Void = {}
+    let done: (Machine) -> Void
+    @State private var code = ""
+    private var letters: [Character] { Array(code) }
     var body: some View {
-        List {
-            ForEach(model.windows) { w in
-                Button { model.show(w); chosen() } label: {
-                    HStack(spacing: 14) {
-                        WindowIcon(icons: model.icons, window: w)
-                        VStack(alignment: .leading, spacing: 2) { Text(w.title).lineLimit(1); if !w.app.isEmpty, w.app != w.title { Text(w.app).font(.subheadline).foregroundStyle(Look.quiet).lineLimit(1) } }
-                        Spacer(minLength: 0)
-                        if w.front { Text("In front").font(.caption.weight(.medium)).foregroundStyle(Look.accent) }
-                    }.foregroundStyle(w.small ? Look.quiet : Look.text).contentShape(Rectangle())
-                }
-                .swipeActions { Button("Close", role: .destructive) { model.close(w) } }
-            }.listRowBackground(Look.raised).listRowSeparatorTint(Look.line)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("On the PC, open Reach and choose Pair an iPhone. Type the code it shows.").font(.system(size: 16)).foregroundStyle(Look.text.opacity(0.8)).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 20)
+            display.padding(.horizontal, 20).padding(.top, 14)
+            if let p = model.pairProblem { Text(p).font(.system(size: 15)).foregroundStyle(Look.bad).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 20).padding(.top, 10).accessibilityIdentifier("pair problem") }
+            Keys(kind: .code) { press($0) }.frame(height: 4 * 46 + 3 * 6).padding(.horizontal, 12).padding(.top, 16).disabled(model.pairing).opacity(model.pairing ? 0.4 : 1)
+            Text("No Reach on that PC yet? It's free at github.com/Seifonyx/Reach").font(.system(size: 14)).foregroundStyle(Look.quiet).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 20).padding(.top, 16)
+        }.plate("Add a PC").interactiveDismissDisabled(model.pairing)
+    }
+    private var display: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(white: 0.02)).overlay(alignment: .bottom) { RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.white.opacity(0.07), lineWidth: 1) }
+            if model.pairing { HStack(spacing: 12) { ProgressView().tint(Look.text); Text("Looking for the PC").font(Look.plain(17)).foregroundStyle(Look.text) } } else {
+                HStack(spacing: 0) {
+                    ForEach(0..<4, id: \.self) { g in
+                        if g > 0 { Spacer(minLength: 4) }
+                        HStack(spacing: 0) { ForEach(0..<4, id: \.self) { k in
+                            let n = g * 4 + k
+                            Text(n < letters.count ? String(letters[n]) : "\u{00B7}").font(.system(size: 22, weight: .medium, design: .monospaced)).foregroundStyle(n < letters.count ? Look.text : Look.quiet.opacity(0.5)).frame(width: 17, height: 30)
+                                .overlay(alignment: .bottom) { if n == letters.count { Rectangle().fill(Look.text).frame(height: 2) } }
+                        } }
+                    }
+                }.padding(.horizontal, 16)
+            }
+        }.frame(height: 62).accessibilityElement(children: .ignore).accessibilityLabel("Code from the PC").accessibilityValue(Code.pretty(code)).accessibilityIdentifier("code")
+    }
+    private func press(_ k: Key) {
+        switch k.what {
+        case .text(let s): code = String(Code.clean(code + s).prefix(16)); model.pairProblem = nil
+        case .key(8): code = String(code.dropLast())
+        case .paste: if let s = UIPasteboard.general.string { code = String(Code.clean(s).prefix(16)); model.pairProblem = nil }
+        default: return
         }
-        .overlay { if model.windows.isEmpty { Nothing(icon: "macwindow", text: "No window is open on the PC.") } }
-        .scrollContentBackground(.hidden).background(Look.back.ignoresSafeArea())
-        .navigationTitle("Open windows").navigationBarTitleDisplayMode(.inline)
-        .onAppear { model.loadWindows() }.refreshable { model.loadWindows() }
+        if code.count == 16, !model.demo { model.pair(code) { done($0) } }
     }
 }

@@ -46,6 +46,14 @@ final class Link {
     /// Tests at home don't need the internet.
     var outside = true
     private var awayTries = 0, awayNext: Int64 = 0
+    /// One of several PCs, and not the one in use: when it doesn't answer, it is looked for only now and then. Looking means a
+    /// packet to every address of the Wi-Fi, which would get in the way of the PC in use.
+    private var patient = false, nudged = false
+    func patient(_ on: Bool) { lock.lock(); patient = on; lock.unlock() }
+    /// Look for it now.
+    func nudge() { lock.lock(); nudged = true; lock.unlock() }
+    /// Looked everywhere, and it isn't there.
+    var onMissed: () -> Void = {}
     /// How the PC was reached, for its log.
     private(set) var way = ""
     private(set) var far = false
@@ -151,7 +159,7 @@ final class Link {
     private func run() {
         var wait: UInt32 = 0
         while isRunning {
-            if wait > 0 { usleep(wait * 1000) }
+            rest(wait)
             wait = 250
             guard let s = UDP.open() else { continue }
             lock.lock(); fd = s; lock.unlock()
@@ -161,8 +169,18 @@ final class Link {
             for q in open.values { q.done(Answer(ok: false, body: [], why: "The connection was lost")) }
             close(last)
             if met, isRunning { set(.interrupted) }      // never there yet: still looking
+            if !met, isRunning { onMissed(); if isPatient { wait = 6000 } }
         }
         set(.off)
+    }
+    private var isPatient: Bool { lock.lock(); defer { lock.unlock() }; return patient }
+    private func rest(_ ms: UInt32) {
+        var left = ms
+        while left > 0, isRunning {
+            lock.lock(); let now = nudged; nudged = false; if now { awayNext = 0 }; lock.unlock()
+            if now, ms > 1000 { return }
+            let n = min(left, 100); usleep(n * 1000); left -= n
+        }
     }
     private var isRunning: Bool { lock.lock(); defer { lock.unlock() }; return running }
 
@@ -183,7 +201,7 @@ final class Link {
         }, while: { self.isRunning }) { hello.readWelcome($0) }
         away?.close(keeping: found?.fd ?? -1)
         if let away, found == nil {
-            awayTries += 1; awayNext = Now.ms + min(60_000, 2000 << Int64(min(awayTries, 5)))
+            awayTries += 1; awayNext = Now.ms + (isPatient ? 300_000 : min(60_000, 2000 << Int64(min(awayTries, 5))))
             if let e = away.end { onTrouble(e) }
         }
         guard let found else { return false }

@@ -5,8 +5,8 @@ final class Icons: ObservableObject {
     @Published private var got: [String: UIImage] = [:]
     var link: Link? { didSet { asked = []; line = [] } }
     private var asked: Set<String> = [], line: [(String, Ask, [UInt8])] = [], busy = 0
-    private let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("icons")
-    private func file(_ k: String) -> URL { folder.appendingPathComponent(Crypt.sha(Array(k.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()) }
+    private static let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("icons")
+    private func file(_ k: String) -> URL { Icons.folder.appendingPathComponent(Crypt.sha(Array(k.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()) }
 
     func image(app id: String) -> UIImage? { got[id] }
     func image(window id: UInt32) -> UIImage? { got["w\(id)"] }
@@ -25,7 +25,7 @@ final class Icons: ObservableObject {
             self.busy -= 1
             if r.ok, let i = UIImage(data: Data(r.body)) {
                 self.got[k] = i
-                if a == .appIcon { try? FileManager.default.createDirectory(at: self.folder, withIntermediateDirectories: true); try? Data(r.body).write(to: self.file(k)) }
+                if a == .appIcon { try? FileManager.default.createDirectory(at: Icons.folder, withIntermediateDirectories: true); try? Data(r.body).write(to: self.file(k)) }
             }
             self.next()
         } }
@@ -42,7 +42,9 @@ final class Icons: ObservableObject {
             }
         }
     }
-    func forget() { got = [:]; try? FileManager.default.removeItem(at: folder) }
+    func forget() { got = [:] }
+    /// The last PC is gone.
+    static func forgetAll() { try? FileManager.default.removeItem(at: folder) }
 }
 
 struct AppIcon: View {

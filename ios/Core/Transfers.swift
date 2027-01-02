@@ -19,10 +19,12 @@ final class Transfers {
     /// On any thread.
     var changed: ([Item]) -> Void = { _ in }
 
-    init(folder: URL) {
-        self.folder = folder
+    /// mark: each PC's unfinished files have their own names. They all end up in one folder.
+    private let mark: String
+    init(folder: URL, mark: String = "") {
+        self.folder = folder; self.mark = mark
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for f in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where f.hasPrefix(".part-") { try? FileManager.default.removeItem(at: folder.appendingPathComponent(f)) }
+        for f in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where f.hasPrefix(".part-\(mark)-") { try? FileManager.default.removeItem(at: folder.appendingPathComponent(f)) }
     }
 
     func get(_ f: FileItem) { q.async { [self] in
@@ -50,7 +52,7 @@ final class Transfers {
         step()
     } }
 
-    private func part(_ i: Item) -> URL { folder.appendingPathComponent(".part-\(i.id)") }
+    private func part(_ i: Item) -> URL { folder.appendingPathComponent(".part-\(mark)-\(i.id)") }
     private func clean(_ i: Item) { if i.state == .running { try? out?.close(); out = nil; sending += 1 }; if i.incoming { try? FileManager.default.removeItem(at: part(i)) } else if let f = i.file { try? FileManager.default.removeItem(at: f) } }
     private func tell() { changed(all) }
     private func fail(_ id: UInt32, _ why: String) {

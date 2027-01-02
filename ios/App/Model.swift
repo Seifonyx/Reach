@@ -1,49 +1,47 @@
+import Combine
 import SwiftUI
 import UIKit
 import Security
 
-/// What the screens show, and the one link. Everything here is on the main thread.
+/// What the screens show: the PCs, which of them is open, and the settings. Everything here is on the main thread.
 final class Model: ObservableObject {
-    @Published var pc: PC?
-    /// The PC's screen is open. The connection itself stays as long as Reach is in use.
-    @Published var open = false
-    @Published var state = LinkState.off
-    @Published var far = false
-    @Published var ended: String?
-    @Published var trouble: String?
+    /// In the order they stand on the first page. The first one is the main one.
+    @Published private(set) var machines: [Machine] = []
+    /// The PC whose screen is open, or was last.
+    @Published private(set) var now: Machine?
+    /// The way from the first page into a PC and back. Both are there only while one turns into the other.
+    enum Stage { case home, opening, desk, closing }
+    @Published var stage = Stage.home
+    var open: Bool { stage == .opening || stage == .desk }
+
     @Published var pairing = false
     @Published var pairProblem: String?
-    @Published var screen = ScreenInfo()
-    @Published var status: PCStatus?
     @Published var numbers = ""
     /// What to say when it is the connection that is slow.
     @Published var slow = ""
-    /// There is a picture of the PC's screen to show.
-    @Published var pictured = false
-    @Published var places: [FileItem] = []
     @Published var toast: String?
-    @Published var windows: [WindowItem] = []
-    @Published var apps: [AppItem] = []
-    @Published var transfers: [Transfers.Item] = []
-    @Published var guide = false
-    /// App ids: the ones kept by hand, and the ones started lately.
-    @Published var pinned: [String] { didSet { set(pinned, "pinned") } }
-    @Published var recent: [String] { didSet { set(recent, "recent") } }
+    @Published private(set) var inbox: [URL] = []
+    /// Which PC a file came from, by the file's name.
+    private(set) var origin = UserDefaults.standard.dictionary(forKey: "origin") as? [String: String] ?? [:]
 
     @Published var trackpad: Bool { didSet { set(trackpad, "trackpad") } }
-    @Published var sound: Bool { didSet { set(sound, "sound"); wish() } }
+    @Published var sound: Bool { didSet { set(sound, "sound"); hear(); wish() } }
     @Published var share: Bool { didSet { set(share, "share"); wish() } }
     @Published var quality: Int { didSet { set(quality, "quality"); look() } }
     @Published var pointerSpeed: Double { didSet { set(pointerSpeed, "pointer") } }
     @Published var wheelSpeed: Double { didSet { set(wheelSpeed, "wheel") } }
     @Published var wheelTurned: Bool { didSet { set(wheelTurned, "turned") } }
+    @Published var showsNumbers: Bool { didSet { set(showsNumbers, "numbers") } }
+    /// Straight into the PC used last.
+    @Published var startsInside: Bool { didSet { set(startsInside, "inside") } }
 
-    let player = Player(), speaker = Speaker(), rest = Rest(), guardian = Guardian()
-    let files: Transfers, icons = Icons()
-    private(set) var link: Link?
+    let speaker = Speaker(), rest = Rest(), guardian = Guardian()
+    /// Where each PC's small screen is on the first page: it grows from there, and goes back there.
+    var spots: [String: CGRect] = [:]
     let demo = ProcessInfo.processInfo.arguments.contains("-demo")
-    private var meter: Timer?, pulse: Timer?, slowAt = Date.distantPast, glances = false, glanceTurn = 0, toasting: DispatchWorkItem?, resting: DispatchWorkItem?, clip: (Int, [UInt8])?
-    private var then: (() -> Void)?, widget = Widget()
+    private(set) var glances = false
+    var able: Bool { !rest.resting && !guardian.locked }
+    private var meter: Timer?, pulse: Timer?, slowAt = Date.distantPast, toasting: DispatchWorkItem?, resting: DispatchWorkItem?, clip: (Int, [UInt8])?, widget = Widget(), dropped = false
 
     static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
     private func set(_ v: Any, _ k: String) { UserDefaults.standard.set(v, forKey: k) }
@@ -53,208 +51,121 @@ final class Model: ObservableObject {
         d.register(defaults: ["sound": true, "share": true, "pointer": 1.0, "wheel": 1.0])
         trackpad = d.bool(forKey: "trackpad"); sound = d.bool(forKey: "sound"); share = d.bool(forKey: "share"); quality = d.integer(forKey: "quality")
         pointerSpeed = d.double(forKey: "pointer"); wheelSpeed = d.double(forKey: "wheel"); wheelTurned = d.bool(forKey: "turned")
-        pinned = d.stringArray(forKey: "pinned") ?? []; recent = d.stringArray(forKey: "recent") ?? []
-        files = Transfers(folder: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("From the PC"))
-        files.changed = { [weak self] l in DispatchQueue.main.async { self?.moved(l) } }
+        showsNumbers = d.bool(forKey: "numbers"); startsInside = d.bool(forKey: "inside")
         if demo { show(); return }
         rest.changed = { [weak self] r in self?.rested(r) }
         guardian.opened = { [weak self] in self?.look(); self?.wish(); self?.pasteKept() }
         if ProcessInfo.processInfo.arguments.contains("-fresh") { return }
-        pc = Kept.pc
-        apps = d.data(forKey: "apps").flatMap { try? JSONDecoder().decode([AppItem].self, from: $0) } ?? []
-        if pc != nil { guardian.close(); connect() }
+        machines = Kept.pcs.map { Machine($0, self) }; received()
+        guard !machines.isEmpty else { return }
+        guardian.close()
+        if startsInside { let last = d.string(forKey: "last"); enter(machines.first { $0.id == last } ?? machines[0], at: .desk) }
+        reach()
     }
 
-    // MARK: the connection
+    // MARK: the PCs
 
-    func connect() {
-        guard let pc, let me = Kept.me(), link == nil else { return }
-        ended = nil; trouble = nil; state = .looking; screen = ScreenInfo(); status = nil
-        let l = Link(pc: pc, me: me)
-        link = l
-        icons.link = l; speaker.start(); player.start(l)
-        l.onState = { [weak self] s in DispatchQueue.main.async { self?.became(s, l) } }
-        l.onScreen = { [weak self] s in DispatchQueue.main.async { if self?.link === l { self?.screen = s } } }
-        l.onPcEnded = { [weak self] in DispatchQueue.main.async { if self?.link === l { self?.disconnect("The PC ended the connection") } } }
-        l.onAddress = { [weak self] a in DispatchQueue.main.async { guard let self, self.pc != nil else { return }; self.pc?.address = a; Kept.pc = self.pc } }
-        l.onStatus = { [weak self] s in DispatchQueue.main.async { guard let self, self.link === l else { return }; if self.status != s { let new = self.status?.version != s.version; self.status = s; if new { self.look() }; self.face() } } }
-        l.onTrouble = { [weak self] e in DispatchQueue.main.async {
-            guard let self, self.link === l else { return }
-            switch e {
-            case .noInternet: self.trouble = "This iPhone has no internet connection right now."
-            case .noAnswer: self.trouble = "The PC doesn't answer. It has to be on, awake and online."
-            case .noWay: self.trouble = "The PC answers, but this network lets no direct connection through. Another Wi-Fi or mobile data may work."
-            }
-        } }
-        l.onPicture = { [player] p in player.show(p) }
-        l.onCursor = { [player] c in player.cursorMoved(c) }
-        l.onShape = { [player] s in player.cursorShape(s) }
-        l.onSound = { [speaker] p in speaker.came(p) }
-        l.onFile = { [files] k, d in files.came(k, d) }
-        l.onClip = { [weak self] k, d in DispatchQueue.main.async { self?.copied(k, d) } }
-        pictured = false; player.onFirst = { [weak self] in self?.pictured = true }
-        look(); wish()
-        l.start()
+    func keep() { if !demo { Kept.pcs = machines.map(\.pc) } }
+    /// On the first page every PC is connected. With one open, the others keep the connection they have, but nobody is looked for.
+    func reach() {
+        guard !rest.resting else { return }
+        for m in machines { if !open { m.connect(patient: true) } else if m === now { m.connect(patient: false) } else if !m.there { m.disconnect() } }
+    }
+    func again() { for m in machines where !m.there { m.again() } }
+    func first(_ m: Machine) { guard let i = machines.firstIndex(where: { $0 === m }) else { return }; withAnimation(Look.ease) { machines.move(fromOffsets: [i], toOffset: 0) }; keep(); face(m) }
+    func forget(_ m: Machine) {
+        m.forget(); withAnimation(Look.ease) { machines.removeAll { $0 === m } }; spots[m.id] = nil; if now === m { now = nil }
+        keep(); if let f = machines.first { face(f) } else if !demo { Widget.remove(); Icons.forgetAll() }
+        say("\(m.name) was removed")
+    }
+
+    // MARK: into a PC and back
+
+    /// at: .desk goes there without the movement.
+    func enter(_ m: Machine, at s: Stage = .opening) {
+        guard stage == .home else { return }
+        now = m; stage = s; numbers = ""; slow = ""; if !demo { UserDefaults.standard.set(m.id, forKey: "last") }
+        reach(); m.link?.nudge(); hear(); look(); wish(); m.loadWindows()
+        _ = m.player.take(seconds: 1); _ = m.link?.takeStops()
         pulse = .scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.feel() }
         meter = .scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.measure() }
     }
-    private func became(_ s: LinkState, _ l: Link) {
-        guard link === l, s != .off else { return }
-        state = s; far = l.far
-        files.link(s == .connected ? l : nil)
-        if s == .connected {
-            trouble = nil; player.startOver(); speaker.fresh(far: l.far); wish(); l.stats("connected " + l.way + ", version " + Model.version)
-            loadApps(); loadWindows(); loadPlaces(); look()
-            let t = then; then = nil; t?()
-        } else { status = nil }
-        face()
+    func leave() {
+        guard stage == .desk else { return }
+        stage = .closing; numbers = ""; slow = ""; pulse?.invalidate(); pulse = nil; meter?.invalidate(); meter = nil
+        hear(); wish()
     }
+    /// The way back is done. Until then the big picture goes on, so it doesn't blur on its way.
+    func landed() { guard stage == .closing else { return }; stage = .home; look(); reach() }
+    private func hear() { if open, sound { speaker.start() } else { speaker.stop() } }
+    func look() { for m in machines { m.look() }; UIApplication.shared.isIdleTimerDisabled = open && able }
+    private func wish() { if !able { speaker.quiet() }; for m in machines { m.wish() } }
+    func glance(_ on: Bool) { guard glances != on else { return }; glances = on; look() }
+
     private func measure() {
-        guard let link, state == .connected, !rest.resting, open, let n = player.take(seconds: 5) else { return }
+        guard let m = now, let link = m.link, m.there, !rest.resting, stage == .desk, let n = m.player.take(seconds: 5) else { return }
         numbers = "\(n.perSecond) pictures a second\n\(n.age) ms behind the PC\n\(link.rtt) ms there and back"
         link.stats("\(n.perSecond) pictures a second, \(n.age) ms old when shown (95% \(n.worst) ms), decoded in \(n.decode) ms, lost \(link.counters.lostPercent)%, waiting \(link.counters.queue) ms, there and back \(link.rtt) ms, decoder stopped \(n.failed) times" + speaker.report()
-            + { let s = link.takeStops(); return s.count == 0 ? "" : ", nothing came \(s.count) times, \(s.longest) ms at most" }() + (trackpad ? ", mouse" : ", finger"))
+            + { let s = link.takeStops(); return s.count == 0 ? "" : ", nothing came \(s.count) times, \(s.longest) ms at most" }() + (machines.count > 1 ? ", \(machines.count) PCs" : ""))
     }
     /// Twice a second: whether the line is what makes it slow.
     private func feel() {
-        guard let link, open, state == .connected, !rest.resting else { if !slow.isEmpty { slow = "" }; return }
+        guard let m = now, let link = m.link, open, m.there, !rest.resting else { if !slow.isEmpty { slow = "" }; return }
         let s = link.silence, r = link.rtt
         if s > 700 { slow = "Nothing comes through right now"; slowAt = Date() }
         else if r > 220 { slow = "Slow connection, \(r) ms"; slowAt = Date() }
         else if !slow.isEmpty, Date().timeIntervalSince(slowAt) > 2 { slow = "" }
     }
-    func disconnect(_ why: String? = nil) {
-        link?.stop(); link = nil; icons.link = nil; files.link(nil)
-        player.stop(); speaker.stop(); meter?.invalidate(); meter = nil; pulse?.invalidate(); pulse = nil; slow = ""; pictured = false; screen = ScreenInfo()
-        open = false; state = .off; ended = why; numbers = ""; status = nil; windows = []
-        UIApplication.shared.isIdleTimerDisabled = false
-        face()
-    }
-    func forget() { disconnect(); pc = nil; Kept.pc = nil; apps = []; pinned = []; recent = []; UserDefaults.standard.removeObject(forKey: "apps"); icons.forget(); Widget.remove() }
 
-    /// Runs once the PC is there, now or in a moment.
-    func whenThere(_ act: @escaping () -> Void) { if state == .connected { act() } else { then = act; connect() } }
-
-    // MARK: the screen
-
-    func openScreen() {
-        if !UserDefaults.standard.bool(forKey: "guided") { guide = true; UserDefaults.standard.set(true, forKey: "guided") }
-        open = true
-        if !demo { connect(); look(); _ = player.take(seconds: 1); _ = link?.takeStops() }
-    }
-    func closeScreen() { open = false; numbers = ""; look() }
-    /// Tells the PC whether anybody looks, and how good the picture should be.
-    private func look() {
-        let able = !rest.resting && !guardian.locked, on = open && able
-        // The first page shows the screen small. A PC with 1.0 doesn't know that and would light up its screen for it.
-        let small = !open && able && glances && (status?.version ?? "").compare("1.1", options: .numeric) != .orderedAscending && status != nil
-        glanceTurn += 1; let turn = glanceTurn
-        link?.want(playing: on || small, small: small, quality: quality)
-        // Mobile data costs: from outside one look, and then it stands still.
-        if small, far { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in guard let self, self.glanceTurn == turn else { return }; self.link?.want(playing: false, quality: self.quality) } }
-        UIApplication.shared.isIdleTimerDisabled = on
-    }
-    func glance(_ on: Bool) { glances = on; if !demo { look() } }
-    private func wish() {
-        let on = sound && !rest.resting && !guardian.locked
-        if !on { speaker.quiet() }
-        link?.wish(sound: on, share: share && !guardian.locked)
-    }
-
-    /// Nobody sees Reach: no pictures, no sound. After a while the connection goes too, unless files are on their way.
+    /// Nobody sees Reach: no pictures, no sound. After a while the connections go too, unless files are on their way.
     private func rested(_ r: Bool) {
         resting?.cancel(); resting = nil
         if r { guardian.left(); let w = DispatchWorkItem { [weak self] in self?.tooLong() }; resting = w; DispatchQueue.main.asyncAfter(deadline: .now() + 180, execute: w) } else { guardian.back() }
         look(); wish()
         guard !r else { return }
-        if dropped { dropped = false; connect() }
-        _ = player.take(seconds: 1); if open || glances { link?.pictureBroken() }      // iOS may have thrown away what was on the screen
-        if !guardian.locked { pasteKept() }
+        if dropped { dropped = false; reach() }
+        for m in machines { _ = m.player.take(seconds: 1); if m.there, glances || m === now { m.link?.pictureBroken() } }      // iOS may have thrown away what was on the screen
+        received(); if !guardian.locked { pasteKept() }
     }
-    private var dropped = false
     private func tooLong() {
-        guard rest.resting, link != nil else { return }
-        if transfers.contains(where: \.open) { let w = DispatchWorkItem { [weak self] in self?.tooLong() }; resting = w; DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: w); return }
-        let was = open; disconnect(); open = was; dropped = true
+        guard rest.resting else { return }
+        if machines.contains(where: { $0.transfers.contains(where: \.open) }) { let w = DispatchWorkItem { [weak self] in self?.tooLong() }; resting = w; DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: w); return }
+        for m in machines { m.disconnect() }; dropped = true
     }
-
-    // MARK: what the first page does
 
     func say(_ s: String) {
-        toasting?.cancel(); withAnimation(.snappy) { toast = s }
-        let w = DispatchWorkItem { [weak self] in withAnimation(.snappy) { self?.toast = nil } }
-        toasting = w; DispatchQueue.main.asyncAfter(deadline: .now() + 2.6, execute: w)
+        toasting?.cancel(); withAnimation(Look.ease) { toast = s }
+        UIAccessibility.post(notification: .announcement, argument: s)
+        let w = DispatchWorkItem { [weak self] in withAnimation(Look.ease) { self?.toast = nil } }
+        toasting = w; DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: w)
     }
-    private func ask(_ what: Ask, _ body: [UInt8] = [], said: String? = nil, _ done: @escaping (Link.Answer) -> Void = { _ in }) {
-        guard let link else { if demo, let said { say(said) } else if !demo { say("Not connected to the PC") }; return }
-        link.ask(what, body) { [weak self] a in DispatchQueue.main.async {
-            if a.ok { if let said { self?.say(said) } } else if !a.why.isEmpty { self?.say(a.why) }
-            done(a)
-        } }
-    }
-    func power(_ p: Power) {
-        let said = switch p { case .lock: "The PC is locked"; case .sleep: "The PC goes to sleep"; case .restart: "The PC restarts"; case .shutDown: "The PC shuts down"; case .screenOff: "Its screen is off" }
-        ask(.power, [p.rawValue], said: said)
-    }
-    func volume(_ v: Int) { status?.volume = v; status?.muted = false; ask(.volume, [UInt8(v), 0]) }
-    func mute() { let m = !(status?.muted ?? false); status?.muted = m; ask(.volume, [255, m ? 1 : 0]) }
-    /// 179 play or pause, 176 next, 177 back: keys every keyboard has.
-    func media(_ key: Int) { press([key]) }
-    func press(_ keys: [Int]) { for k in keys { link?.key(k, down: true) }; for k in keys.reversed() { link?.key(k, down: false) } }
 
-    func loadWindows() { guard link != nil else { return }; ask(.windows) { [weak self] a in if a.ok { self?.windows = WindowItem.list(a.body) } } }
-    /// The folders on the first page.
-    private func loadPlaces() { list("") { [weak self] l, _ in if let l { self?.places = Array(l.filter { $0.kind == .folder }.prefix(4)) } } }
-    func show(_ w: WindowItem) { ask(.windowShow, Writer().u32(w.id).bytes); openScreen() }
-    func close(_ w: WindowItem) { ask(.windowClose, Writer().u32(w.id).bytes) { [weak self] _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self?.loadWindows() } } }
+    // MARK: what came from the PCs
 
-    func loadApps() { link?.ask(.apps, seconds: 30) { [weak self] a in DispatchQueue.main.async {
-        guard let self, a.ok else { return }
-        let l = AppItem.list(a.body); if !l.isEmpty, l != self.apps { self.apps = l; self.set(try! JSONEncoder().encode(l), "apps") }
-    } } }
-    func start(_ a: AppItem, look: Bool = true) {
-        recent = ([a.id] + recent.filter { $0 != a.id }).prefix(12).map { $0 }
-        whenThere { [weak self] in self?.ask(.appStart, Writer().str(a.id).bytes, said: "\(a.name) starts") }
-        if look { openScreen() }
-    }
-    func pin(_ a: AppItem) { if pinned.contains(a.id) { pinned.removeAll { $0 == a.id } } else { pinned.append(a.id) } }
-    /// What stands on the first page: kept ones first, then the latest.
-    var favourites: [AppItem] { let all = Dictionary(apps.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }); return (pinned + recent.filter { !pinned.contains($0) }).compactMap { all[$0] }.prefix(8).map { $0 } }
-
-    // MARK: clipboard
-
-    private func copied(_ kind: Int, _ d: [UInt8]) {
-        if rest.resting || guardian.locked { clip = (kind, d); return }         // iOS lets only the app in front write there
-        let day: [UIPasteboard.OptionsKey: Any] = [.localOnly: true]
-        if kind == 0 { UIPasteboard.general.setItems([["public.utf8-plain-text": String(decoding: d, as: UTF8.self)]], options: day) } else { UIPasteboard.general.setItems([["public.png": Data(d)]], options: day) }
+    func copied(_ kind: Int, _ d: [UInt8]) {
+        if !able { clip = (kind, d); return }         // iOS lets only the app in front write there
+        let here: [UIPasteboard.OptionsKey: Any] = [.localOnly: true]
+        if kind == 0 { UIPasteboard.general.setItems([["public.utf8-plain-text": String(decoding: d, as: UTF8.self)]], options: here) } else { UIPasteboard.general.setItems([["public.png": Data(d)]], options: here) }
         say(kind == 0 ? "Copied on the PC, ready to paste here" : "Picture copied on the PC, ready to paste here")
     }
     private func pasteKept() { if let c = clip { clip = nil; copied(c.0, c.1) } }
-    func fetchClip() { ask(.clip) }
-    func sendClip(andPaste: Bool = false) {
-        let b = UIPasteboard.general
-        guard let link else { say("Not connected to the PC"); return }
-        if b.hasStrings, let s = b.string, !s.isEmpty { link.large(Writer(Say.clip).u8(0).raw(Array(s.utf8)).bytes) }
-        else if b.hasImages, let p = b.image?.pngData(), p.count < 7 << 20 { link.large(Writer(Say.clip).u8(1).raw(Array(p)).bytes) }
-        else { say("Nothing to paste on this iPhone"); return }
-        if andPaste { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.press([17, 86]) } } else { say("On the PC's clipboard") }
+    /// The newest first.
+    func received() {
+        if demo { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let all = (try? FileManager.default.contentsOfDirectory(at: Machine.folder, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey], options: .skipsHiddenFiles)) ?? []
+            func at(_ u: URL) -> Date { (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast }
+            let l = all.map { ($0, at($0)) }.sorted { $0.1 > $1.1 }.map(\.0)
+            DispatchQueue.main.async { if let self, self.inbox != l { self.inbox = l } }
+        }
     }
-
-    // MARK: files
-
-    func list(_ path: String, _ done: @escaping ([FileItem]?, String) -> Void) {
-        if demo { done(Demo.files(path), ""); return }
-        guard let link else { done(nil, "Not connected to the PC"); return }
-        link.ask(.files, Writer().str(path).bytes, seconds: 20) { a in let l = a.ok ? FileItem.list(a.body, in: path) : nil; DispatchQueue.main.async { done(l, a.why) } }
-    }
-    private func moved(_ l: [Transfers.Item]) {
-        for i in l where i.state == .done && !i.incoming && transfers.first(where: { $0.id == i.id })?.state != .done { say("\(i.saved) is on the PC") }
-        transfers = l
-    }
+    func came(_ u: URL, from m: Machine) { origin[u.lastPathComponent] = m.name; keepOrigin() }
+    private func keepOrigin() { if !demo { set(origin, "origin") } }
+    func drop(_ u: URL) { origin[u.lastPathComponent] = nil; keepOrigin(); try? FileManager.default.removeItem(at: u); inbox.removeAll { $0 == u } }
 
     // MARK: pairing
 
-    func pair(_ code: String) {
+    func pair(_ code: String, _ done: @escaping (Machine) -> Void) {
         guard !pairing, let me = Kept.me() else { return }
         pairing = true; pairProblem = nil
         let name = UIDevice.current.name
@@ -265,24 +176,32 @@ final class Model: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.pairing = false
-                if let pc { Kept.pc = pc; self.pc = pc; self.connect() } else {
+                guard let pc else {
                     switch why {
                     case .noInternet: self.pairProblem = "This iPhone has no internet connection right now."
                     case .noWay: self.pairProblem = "The PC answers, but this network lets no direct connection through. Try another Wi-Fi or mobile data."
                     default: self.pairProblem = "No PC answered to this code. It works for 5 minutes and only once: check it, or have the PC show a new one."
                     }
+                    return
                 }
+                // The same PC once more: what is known about it stays.
+                let id = Machine.name(pc.key); var place = self.machines.count
+                if let i = self.machines.firstIndex(where: { $0.id == id }) { self.machines[i].disconnect(); self.machines.remove(at: i); place = i }
+                let m = Machine(pc, self)
+                withAnimation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.45)) { self.machines.insert(m, at: place) }
+                self.keep(); m.connect(patient: true); self.say("\(m.name) is paired"); done(m)
             }
         }
     }
 
     // MARK: Tandem's widget, and its buttons
 
-    private func face() { if !demo { widget.show(pc, state, status) } }
+    func face(_ m: Machine) { if !demo, m === machines.first { widget.show(m.pc, m.state, m.status) } }
     func opened(_ u: URL) {
+        guard let m = machines.first else { return }
         switch u.host ?? "" {
-        case "screen": openScreen()
-        case "lock": whenThere { [weak self] in self?.power(.lock) }
+        case "screen": enter(m)
+        case "lock": m.whenThere { m.power(.lock) }
         default: break
         }
     }
@@ -291,17 +210,24 @@ final class Model: ObservableObject {
 
     private(set) lazy var heard = speaker.demo()
     private func show() {
-        pc = PC(key: [], name: "STUDY-PC", address: 0); state = .connected
-        screen = ScreenInfo(width: 1920, height: 1080, videoWidth: 1920, videoHeight: 1080)
-        status = Demo.status; apps = Demo.apps; pinned = Demo.apps.prefix(8).map(\.id); recent = []; windows = Demo.windows; pictured = true; icons.demo(Demo.apps.map(\.id) + Demo.windows.map { "w\($0.id)" }); places = Array(Demo.files("").prefix(4))
-        UserDefaults.standard.set(true, forKey: "guided")
-        open = ProcessInfo.processInfo.arguments.contains("-screen")
-        if ProcessInfo.processInfo.arguments.contains("-locked") { guardian.demo() }
-        player.demo()
+        let a = ProcessInfo.processInfo.arguments
+        func pc(_ n: String) -> PC { PC(key: [], name: n, address: 0) }
+        let study = Machine(pc("Study PC"), self, id: "1"); study.demo(status: Demo.status, windows: Demo.windows, apps: Demo.apps, laptop: true, film: true)
+        machines = [study]
+        if !a.contains("-one") {
+            var s = PCStatus(); s.volume = 50; s.version = Model.version; s.front = "Library"
+            let game = Machine(pc("Gaming PC"), self, id: "2"), living = Machine(pc("Living room"), self, id: "3")
+            game.demo(status: s, windows: [], apps: Array(Demo.apps.suffix(6)), laptop: false, film: true); living.demo(status: nil, windows: [], apps: [], laptop: false, film: false)
+            machines += [game, living]
+        }
+        inbox = ["Titration.xlsx", "Screenshot 12.png", "Chemistry page 212.pdf", "Lab setup.jpg"].map { Machine.folder.appendingPathComponent($0) }
+        for (i, u) in inbox.enumerated() { origin[u.lastPathComponent] = i == 1 ? "Gaming PC" : "Study PC" }
+        if a.contains("-screen") { now = study; stage = .desk }
+        if a.contains("-locked") { guardian.demo() }
     }
 }
 
-/// The phone's own key (in the keychain, for this phone only) and the PC it is paired with.
+/// The phone's own key (in the keychain, for this phone only) and the PCs it is paired with.
 enum Kept {
     private static let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "reach", kSecAttrAccount as String: "key"]
     static func me() -> KeyPair? {
@@ -312,15 +238,25 @@ enum Kept {
         SecItemDelete(query as CFDictionary)
         return SecItemAdd(a as CFDictionary, nil) == errSecSuccess ? k : nil
     }
-    static var pc: PC? {
-        get { UserDefaults.standard.data(forKey: "pc").flatMap { try? JSONDecoder().decode(PC.self, from: $0) } }
-        set { UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: "pc") }
+    static var pcs: [PC] {
+        get {
+            let d = UserDefaults.standard
+            if let l = d.data(forKey: "pcs").flatMap({ try? JSONDecoder().decode([PC].self, from: $0) }) { return l }
+            // Up to 1.1 there was only one, and what belongs to it had no PC's name.
+            guard let one = d.data(forKey: "pc").flatMap({ try? JSONDecoder().decode(PC.self, from: $0) }) else { return [] }
+            let id = Machine.name(one.key)
+            for k in ["apps", "pinned", "recent"] { if let v = d.object(forKey: k) { d.set(v, forKey: "\(k)-\(id)") }; d.removeObject(forKey: k) }
+            Kept.pcs = [one]
+            for f in (try? FileManager.default.contentsOfDirectory(atPath: Machine.folder.path)) ?? [] where f.hasPrefix(".part-") { try? FileManager.default.removeItem(at: Machine.folder.appendingPathComponent(f)) }
+            return [one]
+        }
+        set { let d = UserDefaults.standard; if let v = try? JSONEncoder().encode(newValue) { d.set(v, forKey: "pcs"); d.removeObject(forKey: "pc") } }
     }
 }
 
 enum Demo {
     static let status: PCStatus = { var s = PCStatus(); s.battery = 84; s.charging = true; s.volume = 30; s.version = Model.version; s.front = "Chemistry notes"; return s }()
-    static let apps = ["Brave", "Calculator", "File Explorer", "GitHub Desktop", "Notepad", "Paint", "Rocket League", "Spotify", "Steam", "Task Manager", "Terminal", "WhatsApp"].map { AppItem(id: $0, name: $0) }
+    static let apps = ["Brave", "Notepad", "File Explorer", "Spotify", "Calculator", "GitHub Desktop", "Paint", "Rocket League", "Steam", "Task Manager", "Terminal", "WhatsApp"].map { AppItem(id: $0, name: $0) }
     static let windows = [WindowItem(id: 1, front: true, small: false, title: "Chemistry notes", app: "Notepad"), WindowItem(id: 2, front: false, small: false, title: "Downloads", app: "File Explorer"), WindowItem(id: 3, front: false, small: true, title: "Discover Weekly", app: "Spotify")]
     static func files(_ p: String) -> [FileItem] {
         if p.isEmpty { return ["Desktop", "Downloads", "Documents", "Pictures"].map { FileItem(kind: .folder, name: $0, path: "C:\\" + $0, size: 0, time: 0) } + [FileItem(kind: .drive, name: "Data (D:)", path: "D:\\", size: 212_000_000_000, time: 0)] }
