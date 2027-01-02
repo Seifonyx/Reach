@@ -41,8 +41,17 @@ known about the owner's PC and line, and the plan for away from home) are only o
   except `log\reach.log`. Without the service one program does it all, and its things are in `%USERPROFILE%\.reach`.
 - The pointer isn't in the picture: its place and shape are sent and the phone draws it. `ios/Core/Pointer.swift` moves it at once and lets the PC correct it:
   each move has a number, and the PC says with its place which number that was. The last move is repeated until the PC has it.
-- The looks (`ios/App/Pieces.swift`): a desk at night. The PC's own picture carries the colour, everything else is graphite, what is pressed is a keycap
-  (`Cap`), and amber only means "on" or "here". No cards, no second accent.
+- Several PCs (since 1.2): one `Machine` each (`ios/App/Machine.swift`) with its own connection, `Player`, apps and files; `Model` has the list, which of them is
+  open (`now`, `stage`) and the settings. On the first page all are connected, and each on shows its small picture. With one open the others keep the
+  connection they have but aren't looked for. One that doesn't answer is looked for every 6 s (from outside every 5 min): `Link.patient`, because
+  looking means a packet to every address of the Wi-Fi. Sound comes only from the open one. The phone can't tell "asleep" from "off", so it says "Asleep or off".
+- The looks: the owner chose them from a mock-up (1 January 2027). PCs stand on shelves (`Home.swift`), the one in use is a small laptop (`DeskView.swift`): picture,
+  function keys, a strip with its windows, then trackpad, keyboard, apps or files. Graphite metal, dark keys, white means "on" or "here", red only the
+  pointer stick and what can't be taken back. All colours, materials and times are in `Look` (`Pieces.swift`); what is pressed is a `Cap`. No cards, no second accent.
+- A PC's layer (`Player.layer`) can be in one place only: `Glass` on the shelf gives it up while `Desk` has it. Opening grows the picture from
+  `model.spots[id]`, and the shelves and the laptop exist together only during that movement. `-slow` stretches it for the screenshots.
+- Trackpad, keyboard and the red stick go through `Pilot` to the one `DeskController`, so there is one pointer. `Keys.swift` follows the fingers itself (UIKit):
+  SwiftUI buttons lose letters when two thumbs type quickly. Upright the second tap on the picture zooms, sideways it is a double click.
 - The PC program is C# 5 (Windows' own `csc.exe`) and calls COM by method table slots (`Com.cs`). Keys are sealed with DPAPI in `keys.dat`.
   Nothing of it in AppData: what a Claude session writes there only it can see.
 - Away from home (`pc/src/Meet.cs`, `ios/Core/Meet.swift`): the PC listens at a secret place on two free message services (ntfy.sh, ntfy.adminforge.de).
@@ -76,8 +85,8 @@ for games but has no files. Both need a prebuilt Windows program with a service.
   owner about its firewall (it did on 1 January 2027, and made two rules by itself that block `tests.exe`; leave them).
 - From outside: `Reach.exe -trial <folder>` shows a made picture to a made-up phone (key in `<folder>\key.txt`, a pairing code in `code.txt`, Reach itself closed), and `coretest away <key or code> <seconds>`
   on a machine elsewhere connects to it. `coretest ears` tries the message services.
-- The app: push, and `.github/workflows/ios.yml` builds the unsigned .ipa and runs it on a simulator (`-demo` plays `sample.h264`, a made-up desktop
-  from the PC's encoder: `tests.exe film <file>`). `gh run download` gives `Reach.ipa`, `results.txt` and the screenshots.
+- The app: push, and `.github/workflows/ios.yml` builds the unsigned .ipa and runs the app on simulators, three parts side by side (a new test must be put into a list in `ci/ios.sh`; `-demo` plays `sample.h264`, a made-up desktop
+  from the PC's encoder: `tests.exe film <file>`). `gh run download` gives `Reach.ipa` (in `reach-app`), `results.txt` and the screenshots.
 - `ci/icon.ps1` draws the icon. Without the service `pc\shortcut.ps1` puts Reach into the Start menu, with `-Startup` also at sign-in (the owner said yes on 1 January 2027; run it in the owner's terminal, not in a Claude session's shell).
 - `pc\tests\window-test.ps1` (30 s) closes and opens Reach like a person does. On 1 January 2027 its window sat at -32000,-32000, so it looked as if it
   didn't open. What moved it isn't known; opening brings it back and logs `the window was off the screen`.

@@ -32,6 +32,8 @@ final class Machine: ObservableObject, Identifiable {
     let player = Player(), icons = Icons(), files: Transfers
     private(set) var link: Link?
     private unowned let model: Model
+    /// Ended on purpose, here or at the PC: it stays so until somebody opens it again.
+    private(set) var parted = false
     private var then: (() -> Void)?, wanted = (on: false, small: false), turn = 0
 
     var name: String { pc.name }
@@ -60,14 +62,14 @@ final class Machine: ObservableObject, Identifiable {
     func connect(patient: Bool) {
         link?.patient(patient)
         guard let me = Kept.me(), link == nil, !model.demo else { return }
-        ended = nil; trouble = nil; missed = false; state = .looking; status = nil; wanted = (false, false)
+        ended = nil; trouble = nil; missed = false; parted = false; state = .looking; status = nil; wanted = (false, false)
         let l = Link(pc: pc, me: me)
         link = l; l.patient(patient); icons.link = l; player.start(l)
         // On the main thread, and only while this is still the connection.
         let here: (@escaping (Machine, Link) -> Void) -> Void = { [weak self, weak l] act in DispatchQueue.main.async { if let self, let l, self.link === l { act(self, l) } } }
         l.onState = { s in here { $0.became(s, $1) } }
         l.onScreen = { s in here { m, _ in m.screen = s } }
-        l.onPcEnded = { here { m, _ in m.disconnect("The PC ended the connection") } }
+        l.onPcEnded = { here { m, _ in m.disconnect("The PC ended the connection", parted: true) } }
         l.onAddress = { a in here { m, _ in m.pc.address = a; m.model.keep() } }
         l.onMissed = { here { m, _ in if !m.there { m.missed = true } } }
         l.onStatus = { s in here { m, _ in m.says(s) } }
@@ -106,7 +108,8 @@ final class Machine: ObservableObject, Identifiable {
         if new { look() }; if front { loadWindows() }
         model.face(self)
     }
-    func disconnect(_ why: String? = nil) {
+    func disconnect(_ why: String? = nil, parted p: Bool = false) {
+        parted = p
         link?.stop(); link = nil; icons.link = nil; files.link(nil); player.stop()
         then = nil; pictured = false; screen = ScreenInfo(); state = .off; ended = why; trouble = nil; missed = false; status = nil; windows = []
         model.face(self); if model.now === self { model.look() }

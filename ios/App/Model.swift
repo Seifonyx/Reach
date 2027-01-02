@@ -69,7 +69,7 @@ final class Model: ObservableObject {
     /// On the first page every PC is connected. With one open, the others keep the connection they have, but nobody is looked for.
     func reach() {
         guard !rest.resting else { return }
-        for m in machines { if !open { m.connect(patient: true) } else if m === now { m.connect(patient: false) } else if !m.there { m.disconnect() } }
+        for m in machines { if !open { if !m.parted { m.connect(patient: true) } } else if m === now { m.connect(patient: false) } else if !m.there { m.disconnect() } }
     }
     func again() { for m in machines where !m.there { m.again() } }
     func first(_ m: Machine) { guard let i = machines.firstIndex(where: { $0 === m }) else { return }; withAnimation(Look.ease) { machines.move(fromOffsets: [i], toOffset: 0) }; keep(); face(m) }

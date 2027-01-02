@@ -255,7 +255,7 @@ struct MachineView: View {
                 line("arrow.clockwise", "Restart") { asks = .restart }
                 line("power", "Shut down") { asks = .shutDown }
             }
-            if machine.state != .off { line("iphone.slash", "Disconnect") { machine.disconnect(); dismiss() } }
+            if machine.state != .off { line("iphone.slash", "Disconnect") { machine.disconnect(parted: true); dismiss() } }
             if model.machines.first !== machine { line("arrow.up.to.line", "Put on the top shelf") { dismiss(); model.first(machine) } }
             Button { removes = true } label: { Row(icon: "trash", name: "Remove from this iPhone", colour: Look.bad) }.buttonStyle(Press()).lined(true).accessibilityIdentifier("remove")
         }
