@@ -18,7 +18,7 @@ struct HomeView: View {
                 .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 32).frame(maxWidth: 560).frame(maxWidth: .infinity)
             }
             .background(Look.back.ignoresSafeArea())
-            .overlay(alignment: .top) { Look.back.frame(height: 0).ignoresSafeArea(edges: .top) }       // nothing runs under the clock
+            .overlay { GeometryReader { g in Look.back.frame(height: g.safeAreaInsets.top).offset(y: -g.safeAreaInsets.top) }.allowsHitTesting(false) }       // nothing runs under the clock
             .toolbar(.hidden, for: .navigationBar)
             .background { if model.demo { Color.clear.accessibilityElement().accessibilityIdentifier("sound check").accessibilityValue(model.heard) } }
             .refreshable { model.loadWindows(); model.loadApps(); model.glance(true) }

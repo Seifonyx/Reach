@@ -10,10 +10,10 @@ struct SettingsView: View {
     var body: some View {
         Form { Group {
             Section("Picture") {
-                Picker("Quality", selection: $model.quality) { Text("Automatic").tag(0); Text("Sharp").tag(1); Text("Data saver").tag(2) }
+                Picker("Quality", selection: $model.quality) { Text("Automatic").tag(0); Text("Sharp").tag(1); Text("Data saver").tag(2) }.tint(Look.quiet)
             } footer: { Text(model.quality == 1 ? "Always full size. Needs a good connection." : model.quality == 2 ? "A smaller picture, at most about 11 MB a minute." : "As good as the connection allows. From outside at most 60 MB a minute.") }
             Section("Touch") {
-                Picker("One finger", selection: $model.trackpad) { Text("Clicks where you tap").tag(false); Text("Moves the pointer").tag(true) }
+                Picker("One finger", selection: $model.trackpad) { Text("Clicks where you tap").tag(false); Text("Moves the pointer").tag(true) }.tint(Look.quiet)
                 if model.trackpad { speed("Pointer speed", $model.pointerSpeed) }
                 speed("Scrolling speed", $model.wheelSpeed)
                 Toggle("Scroll the other way round", isOn: $model.wheelTurned)

@@ -42,8 +42,11 @@ final class ReachTests: XCTestCase {
         desk.pinch(withScale: 2.5, velocity: 2); wait("two fingers zoom", a) { !$0.hasPrefix("zoom 1.0") }
         shot("4 zoomed")
         XCUIDevice.shared.orientation = .portrait; sleep(1)
-        XCTAssert(a.buttons["Use finger"].isSelected); a.buttons["Use mouse"].tap(); XCTAssert(a.buttons["Use mouse"].isSelected); shot("4b mouse")
+        XCTAssert(a.buttons["Use finger"].isSelected); a.buttons["Use mouse"].tap(); XCTAssert(a.buttons["Use mouse"].isSelected); sleep(1); shot("4b mouse")
+        func place() -> String { said(a).components(separatedBy: "at ").last?.components(separatedBy: ",").first ?? "" }
+        let before = place(); XCTAssert(before != "" && before != "nowhere", "the pointer is there: \(said(a))")
         desk.coordinate(withNormalizedOffset: .init(dx: 0.3, dy: 0.5)).press(forDuration: 0.2, thenDragTo: desk.coordinate(withNormalizedOffset: .init(dx: 0.6, dy: 0.6))); wait("a finger moves the pointer", a) { $0.contains("glide") }
+        XCTAssertNotEqual(place(), before, "the pointer went along"); XCTAssertNotEqual(place(), "nowhere"); shot("4c mouse moved")
         a.buttons["Use finger"].tap()
         a.buttons["Keyboard"].tap()
         XCTAssert(a.buttons["key Ctrl"].waitForExistence(timeout: 8)); a.buttons["key Ctrl"].tap(); shot("5 keyboard")
@@ -53,7 +56,8 @@ final class ReachTests: XCTestCase {
         a.buttons["Tools"].tap(); XCTAssert(a.buttons["do Undo"].waitForExistence(timeout: 5)); sleep(1); shot("6 tools")
         XCUIDevice.shared.orientation = .landscapeLeft; sleep(1); shot("7 tools sideways"); XCUIDevice.shared.orientation = .portrait; sleep(1)
         a.buttons["Switch window"].tap(); XCTAssert(a.staticTexts["Discover Weekly"].waitForExistence(timeout: 5)); shot("8 windows")
-        a.buttons["Done"].tap(); a.buttons["Back to Reach"].tap(); XCTAssert(a.buttons["open"].waitForExistence(timeout: 5))
+        a.buttons["Done"].tap(); a.buttons["Back to Reach"].tap(); XCTAssert(a.buttons["open"].waitForExistence(timeout: 5)); sleep(1); shot("18 back")
+        a.buttons["open"].tap(); XCTAssert(desk.waitForExistence(timeout: 5)); XCTAssertNotEqual(place(), "nowhere", "the pointer is still there the second time")
     }
 
     func testLocked() {

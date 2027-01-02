@@ -28,6 +28,10 @@ known about the owner's PC and line, and the plan for away from home) are only o
 - Video: Desktop Duplication, the chip's converter to NV12, the AMD H.264 encoder through Media Foundation, pieces of 1150 bytes. The phone asks
   again for missing ones and for a whole picture after 400 ms. `Pace` sets the bit rate from loss and waiting time. The AMD encoder ignores a new
   mean rate unless the maximum rate and buffer are set too (measured). Nothing is captured while the phone shows its other pages.
+- A Wi-Fi that stops (since 1.1): the phone says at once which picture it has whole (`Inside.seen`, said again after 15, 30 and 60 ms) and the PC holds back new pictures
+  while the oldest one it hasn't heard of is more than 70 ms late (120 from outside), so a stop never fills a queue. The phone asks for nothing while nothing
+  comes. `Pace` cuts only after two full reports, and at home never below 2.5 Mbit/s. `Air.cs` asks Windows to send these packets first and not to look for other networks meanwhile.
+- The first page's small picture (since 1.1): `want` with on = 2. It doesn't wake the PC's screen or keep it on. From outside it stands still after 4 s. A phone never asks a 1.0 for it.
 - Sound: what the PC plays (WASAPI loopback), plain at home and AAC from outside, each AAC packet with the piece before it. Silence isn't sent. `Jitter` on the phone.
 - Files: `pc/src/Files.cs`, `ios/Core/Transfers.swift`. Both directions go on where they stopped. What comes lies in the app's Documents, "From the PC".
 - Clipboard: text and PNG. What password managers mark as private stays on the PC. iOS lets only the app in front write, so the phone keeps it until then.
@@ -35,7 +39,10 @@ known about the owner's PC and line, and the plan for away from home) are only o
   picture, input, power. `-desk` starts the person's part (`-quiet`): window, files, apps, clipboard, sound, with the person's rights. They talk through the pipe
   `Reach.Desk`, which takes only the same program from Program Files. Then everything kept lies in `C:\ProgramData\Reach`, closed to everybody but administrators,
   except `log\reach.log`. Without the service one program does it all, and its things are in `%USERPROFILE%\.reach`.
-- The pointer isn't in the picture: its place and shape are sent and the phone draws it.
+- The pointer isn't in the picture: its place and shape are sent and the phone draws it. `ios/Core/Pointer.swift` moves it at once and lets the PC correct it:
+  each move has a number, and the PC says with its place which number that was. The last move is repeated until the PC has it.
+- The looks (`ios/App/Pieces.swift`): a desk at night. The PC's own picture carries the colour, everything else is graphite, what is pressed is a keycap
+  (`Cap`), and amber only means "on" or "here". No cards, no second accent.
 - The PC program is C# 5 (Windows' own `csc.exe`) and calls COM by method table slots (`Com.cs`). Keys are sealed with DPAPI in `keys.dat`.
   Nothing of it in AppData: what a Claude session writes there only it can see.
 - Away from home (`pc/src/Meet.cs`, `ios/Core/Meet.swift`): the PC listens at a secret place on two free message services (ntfy.sh, ntfy.adminforge.de).
@@ -64,12 +71,13 @@ for games but has no files. Both need a prebuilt Windows program with a service.
 ## Build and test
 - `pc\build.cmd` makes `pc\Reach.exe`; a running copy is moved aside. `pc\test.cmd` tests (2 s). `pc\out\tests.exe bench real` measures this PC (numbers only).
 - `wsl bash ios/test.sh` tests the phone's core (3 s). `wsl bash ios/test.sh build`, then `pc\live.cmd` runs it against the PC program.
-  Both listen on their own machine only and are joined through a pipe. Never let a test listen on anything but loopback: Windows then asks the
+  `node pc/live.js stall` is the same over a made-up bad Wi-Fi (12 Mbit/s, half a second of nothing every 2 s, 1 in 100 lost), `node pc/live.js end` ends it from the PC.
+  All listen on their own machine only and are joined through a pipe. Never let a test listen on anything but loopback: Windows then asks the
   owner about its firewall (it did on 1 January 2027, and made two rules by itself that block `tests.exe`; leave them).
 - From outside: `Reach.exe -trial <folder>` shows a made picture to a made-up phone (key in `<folder>\key.txt`, a pairing code in `code.txt`, Reach itself closed), and `coretest away <key or code> <seconds>`
   on a machine elsewhere connects to it. `coretest ears` tries the message services.
-- The app: push, and `.github/workflows/ios.yml` builds the unsigned .ipa and runs it on a simulator (`-demo` plays `sample.h264`, a made picture
-  from the PC's encoder). `gh run download` gives `Reach.ipa`, `results.txt` and the screenshots.
+- The app: push, and `.github/workflows/ios.yml` builds the unsigned .ipa and runs it on a simulator (`-demo` plays `sample.h264`, a made-up desktop
+  from the PC's encoder: `tests.exe film <file>`). `gh run download` gives `Reach.ipa`, `results.txt` and the screenshots.
 - `ci/icon.ps1` draws the icon. Without the service `pc\shortcut.ps1` puts Reach into the Start menu, with `-Startup` also at sign-in (the owner said yes on 1 January 2027; run it in the owner's terminal, not in a Claude session's shell).
 - `pc\tests\window-test.ps1` (30 s) closes and opens Reach like a person does. On 1 January 2027 its window sat at -32000,-32000, so it looked as if it
   didn't open. What moved it isn't known; opening brings it back and logs `the window was off the screen`.
@@ -78,7 +86,11 @@ for games but has no files. Both need a prebuilt Windows program with a service.
 ## Measured on 1 January 2027, on the owner's laptop
 Made picture, 1920x1080: 58 to 60 a second, encoded in 8 ms, ready to send 10 to 11 ms after the change. Real screen: ready after 18 ms. Whole at the
 phone's code in WSL: 12 ms. On the real iPhone: at home 39 pictures a second of a real screen, 31 ms old when shown (95% 75), there and back 11 ms;
-from outside over a strict mobile network connected after 1.1 to 1.4 s, 44 to 54 ms old, nothing lost. All with 0.3; 1.0 isn't measured on the iPhone yet.
+from outside over a strict mobile network connected after 1.1 to 1.4 s, 44 to 54 ms old, nothing lost. All with 0.3.
+1.0 on the iPhone at home: 20 to 38 pictures a second, 34 to 37 ms old, there and back 2 to 3 ms. An hour later in the same Wi-Fi it stood still again and again
+(70 to 1266 ms there and back, pictures up to 2.9 s old) while the PC's own way to the router was clean: the iPhone's side of the Wi-Fi. That is what 1.1 is made for.
+On the made-up bad Wi-Fi with stops of 500 ms, 1.0 showed pictures up to 1042 ms old, fell to 0.5 Mbit/s and 1280x720. 1.1: 660 to 760 ms at worst in eight runs of nine, 1028 in one, full size. The check looks at the 98%, because of that one.
+1.1 isn't measured on the iPhone yet.
 
 ## Letting the phone in, and releases
 - `Reach.exe -install <report>` (administrator; "Set up" in the window does the same) puts it into `C:\Program Files\Reach`, adds the service, moves the firewall rule to

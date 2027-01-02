@@ -125,7 +125,7 @@ struct Desk: UIViewControllerRepresentable {
 
 final class DeskController: UIViewController {
     private let model: Model, hands = Hands(), surface = Surface(), pointer = UIImageView(), stage = UIView()
-    private var view_ = Viewport(), cursor = Pointer(), shapes: [Int: (CGImage, CGPoint)] = [:], order: [Int] = []
+    private var view_ = Viewport(), cursor = Pointer()
     private var clock: CADisplayLink?, ids: [ObjectIdentifier: Int] = [:], nextId = 0, keyboardHeight = 0.0
     private let feel = UIImpactFeedbackGenerator(style: .medium)
     private var said: [String] = []
@@ -149,12 +149,8 @@ final class DeskController: UIViewController {
         surface.closed = { [weak self] in self?.keyboardClosed() }
         view.addSubview(surface)
         model.player.onCursor = { [weak self] c in self?.moved(c) }
-        model.player.onShape = { [weak self] id, i, hot in
-            guard let self else { return }
-            shapes[id] = (i, hot); order.append(id)
-            if order.count > 24 { shapes[order.removeFirst()] = nil }
-            draw()
-        }
+        model.player.onShape = { [weak self] in self?.draw() }
+        cursor.screen(model.screen.width, model.screen.height); cursor.came(model.player.place, CACurrentMediaTime())
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         for n in [UIApplication.willResignActiveNotification, Rest.began] { NotificationCenter.default.addObserver(self, selector: #selector(away), name: n, object: nil) }
     }
@@ -200,7 +196,7 @@ final class DeskController: UIViewController {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         stage.frame = CGRect(x: inset.x + view_.x, y: inset.y + view_.y, width: s.width, height: s.height)
         if model.player.layer.superlayer === stage.layer { model.player.layer.frame = stage.bounds }       // the first page may have it already
-        if cursor.on, let (i, hot) = shapes[cursor.shape] {
+        if cursor.on, let (i, hot) = model.player.shapes[cursor.shape] {
             // As big as on the PC, but never too small to see.
             let k = max(view_.scale, 0.45), p = view_.onScreen(pointX: cursor.x, pointY: cursor.y)
             if pointer.image?.cgImage !== i { pointer.image = UIImage(cgImage: i) }
@@ -208,7 +204,7 @@ final class DeskController: UIViewController {
             pointer.frame = CGRect(x: inset.x + p.x - hot.x * k, y: inset.y + p.y - hot.y * k, width: Double(i.width) * k, height: Double(i.height) * k)
         } else { pointer.isHidden = true }
         CATransaction.commit()
-        if model.demo { surface.accessibilityValue = "zoom \(String(format: "%.1f", view_.zoom)), shown \(model.player.total), did \(said.joined(separator: " "))" }
+        if model.demo { surface.accessibilityValue = "zoom \(String(format: "%.1f", view_.zoom)), at \(pointer.isHidden ? "nowhere" : "\(Int(cursor.x)) \(Int(cursor.y))"), shown \(model.player.total), did \(said.joined(separator: " "))" }
     }
     private func moved(_ c: CursorPlace) { let was = cursor; cursor.came(c, CACurrentMediaTime()); if cursor != was { follow(was) } }
     private func follow(_ was: Pointer) {
@@ -232,7 +228,8 @@ final class DeskController: UIViewController {
     }
     private func tick() {
         let t = CACurrentMediaTime(), was = cursor
-        perform(hands.tick(t)); if cursor.settle(t) { follow(was) }; if model.demo { draw() }
+        perform(hands.tick(t))
+        if model.demo { draw() } else if cursor.settle(t) { follow(was) }        // in the demo nobody answers
     }
     @objc private func away() { ids = [:]; perform(hands.cancel()); surface.letGo() }
 
@@ -250,7 +247,7 @@ final class DeskController: UIViewController {
             case .drag(let to): let p = view_.onPicture(to); went(p, l?.point(p.x, p.y))
             case .glide(let x, let y):
                 let k = 0.6 / max(view_.scale, 0.3), was = cursor
-                if let n = l?.glide(x * k, y * k) { cursor.glide(x * k, y * k, n, t); follow(was) }
+                if let n = l?.glide(x * k, y * k) ?? (model.demo ? 1 : nil) { cursor.glide(x * k, y * k, n, t); follow(was) }
             case .wheel(let x, let y): l?.wheel(x, y)
             case .pan(let x, let y): view_.pan(x, y); draw()
             case .zoom(let k, let at): view_.zoom(k, at: at); draw()

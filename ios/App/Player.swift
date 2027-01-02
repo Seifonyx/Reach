@@ -7,7 +7,10 @@ final class Player {
     let layer = AVSampleBufferDisplayLayer()
     /// On the main thread.
     var onCursor: (CursorPlace) -> Void = { _ in }
-    var onShape: (Int, CGImage, CGPoint) -> Void = { _, _, _ in }
+    var onShape: () -> Void = {}
+    /// The PC says a shape once, and maybe while another page is shown: kept here, so the pointer is never without one.
+    private(set) var shapes: [Int: (CGImage, CGPoint)] = [:], place = CursorPlace()
+    private var order: [Int] = []
     private let work = DispatchQueue(label: "decode", qos: .userInteractive)
     private var session: VTDecompressionSession?, format: CMVideoFormatDescription?, sps: [UInt8] = [], pps: [UInt8] = []
     private weak var link: Link?
@@ -21,7 +24,7 @@ final class Player {
 
     init() { layer.videoGravity = .resize; layer.backgroundColor = UIColor.black.cgColor }
 
-    func start(_ l: Link) { work.async { [self] in link = l; first = true } }
+    func start(_ l: Link) { place = CursorPlace(); shapes = [:]; order = []; work.async { [self] in link = l; first = true } }
     func stop() { timer?.invalidate(); work.async { [self] in link = nil; close(); layer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil) } }
     func startOver() { work.async { [self] in close() } }
     private func close() { if let session { VTDecompressionSessionInvalidate(session) }; session = nil; format = nil; sps = []; pps = [] }
@@ -88,13 +91,17 @@ final class Player {
         if first { first = false; DispatchQueue.main.async { self.onFirst() } }
     }
 
-    func cursorMoved(_ c: CursorPlace) { DispatchQueue.main.async { self.onCursor(c) } }
+    func cursorMoved(_ c: CursorPlace) { DispatchQueue.main.async { self.place = c; self.onCursor(c) } }
     func cursorShape(_ s: Shape) {
         // BGRA with colours not multiplied
         let info = CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.first.rawValue)
         guard let data = CGDataProvider(data: Data(s.bgra) as CFData),
               let i = CGImage(width: s.width, height: s.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: s.width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: info, provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return }
-        DispatchQueue.main.async { self.onShape(s.id, i, CGPoint(x: s.hotX, y: s.hotY)) }
+        DispatchQueue.main.async { [self] in
+            shapes[s.id] = (i, CGPoint(x: s.hotX, y: s.hotY)); order.removeAll { $0 == s.id }; order.append(s.id)
+            if order.count > 24 { shapes[order.removeFirst()] = nil }
+            onShape()
+        }
     }
 
     func take(seconds: Int) -> (perSecond: Int, age: Int, worst: Int, decode: Int, failed: Int)? {
@@ -110,6 +117,11 @@ final class Player {
         guard let u = Bundle.main.url(forResource: "sample", withExtension: "h264"), let d = try? Data(contentsOf: u) else { return }
         var r = Reader(Array(d)), film: [[UInt8]] = []
         while r.left > 4 { let n = Int(r.u32()); film.append(r.raw(n)) }
+        let arrow = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 36), format: { let f = UIGraphicsImageRendererFormat(); f.scale = 1; return f }()).image { _ in
+            let p = UIBezierPath(); for (n, q) in [(1, 1), (1, 28), (8, 22), (13, 33), (17, 31), (12, 20), (21, 20)].enumerated() { n == 0 ? p.move(to: CGPoint(x: q.0, y: q.1)) : p.addLine(to: CGPoint(x: q.0, y: q.1)) }
+            p.close(); UIColor.white.setFill(); p.fill(); UIColor.black.setStroke(); p.lineWidth = 1.5; p.stroke()
+        }
+        if let c = arrow.cgImage { shapes[1] = (c, .zero); place = CursorPlace(x: 900, y: 560, on: true, shape: 1) }
         var i = 0
         timer = .scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [self] _ in
             show(Picture(number: UInt32(i), key: i % film.count == 0, at: 0, data: film[i % film.count])); i += 1
